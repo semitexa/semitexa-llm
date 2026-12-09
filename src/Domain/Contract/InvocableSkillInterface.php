@@ -13,6 +13,10 @@ namespace Semitexa\Llm\Domain\Contract;
  * (concept §9.1): web/service capabilities become first-class Skills the planner
  * can propose and the loop can run on a non-`console` channel.
  */
+/**
+ * @deprecated since 2026-12: implement {@see \Semitexa\Core\Tool\ToolInterface} and declare
+ *             #[AsTool] (semitexa/core). Read for two releases, then removed.
+ */
 interface InvocableSkillInterface
 {
     /**

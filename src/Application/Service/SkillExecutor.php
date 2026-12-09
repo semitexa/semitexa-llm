@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Llm\Application\Service;
 
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
 use Semitexa\Llm\Domain\Model\ExecutionResult;
 use Semitexa\Llm\Domain\Model\SkillEntry;
@@ -51,7 +53,7 @@ final class SkillExecutor
 
         // Non-command (invocable) skill — run it directly, off the console.
         if ($entry->skillClass !== null) {
-            return $this->invoke($entry, $skillName, $arguments);
+            return $this->invoke($entry, $skillName, $arguments, $channel);
         }
 
         $inputArgs = ['command' => $entry->sourceCommand];
@@ -93,7 +95,7 @@ final class SkillExecutor
      *
      * @param array<string, mixed> $arguments
      */
-    private function invoke(SkillEntry $entry, string $skillName, array $arguments): ExecutionResult
+    private function invoke(SkillEntry $entry, string $skillName, array $arguments, string $channel): ExecutionResult
     {
         $class = $entry->skillClass;
 
@@ -102,9 +104,21 @@ final class SkillExecutor
                 ? ($this->skillResolver)($class)
                 : new $class();
 
+            if ($skill instanceof ToolInterface) {
+                $result = $skill->call($arguments, new ToolCall(surface: $channel));
+
+                return new ExecutionResult(
+                    skill: $skillName,
+                    exitCode: $result->isError ? 1 : 0,
+                    output: $result->isError ? '' : $result->text,
+                    approved: true,
+                    error: $result->isError ? $result->text : null,
+                );
+            }
+
             if (!$skill instanceof InvocableSkillInterface) {
                 throw new \RuntimeException(
-                    "Skill '{$skillName}' ({$class}) does not implement InvocableSkillInterface."
+                    "Skill '{$skillName}' ({$class}) implements neither ToolInterface nor InvocableSkillInterface."
                 );
             }
 

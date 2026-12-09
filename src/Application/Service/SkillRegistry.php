@@ -7,6 +7,12 @@ namespace Semitexa\Llm\Application\Service;
 use ReflectionClass;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolDefinition;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolRegistry;
+use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
+use Semitexa\Llm\Domain\Enum\AiExecutionKind;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
 use Semitexa\Llm\Domain\Model\SkillEntry;
@@ -25,8 +31,24 @@ final class SkillRegistry
 
     public function buildManifest(): SkillManifest
     {
-        $classes = $this->classDiscovery()->findClassesWithAttribute(AsAiSkill::class);
-        return $this->buildManifestFromClasses($classes);
+        return $this->buildManifestFromClasses(self::skillClasses($this->classDiscovery()));
+    }
+
+    /**
+     * Every class an agent may call: #[AsTool] (core) and the deprecated
+     * #[AsAiSkill] it replaces.
+     *
+     * @return list<class-string>
+     */
+    public static function skillClasses(ClassDiscovery $discovery): array
+    {
+        /** @var list<class-string> $classes */
+        $classes = array_values(array_unique(array_merge(
+            $discovery->findClassesWithAttribute(AsTool::class),
+            $discovery->findClassesWithAttribute(AsAiSkill::class),
+        )));
+
+        return $classes;
     }
 
     /**
@@ -55,6 +77,11 @@ final class SkillRegistry
     {
         try {
             $ref = new ReflectionClass($className);
+
+            $toolAttrs = $ref->getAttributes(AsTool::class);
+            if ($toolAttrs !== []) {
+                return $this->toolEntry($ref, $toolAttrs[0]->newInstance());
+            }
 
             $skillAttrs = $ref->getAttributes(AsAiSkill::class);
             if ($skillAttrs === []) {
@@ -90,6 +117,7 @@ final class SkillRegistry
                     skillClass: null,
                     icon: $skill->icon,
                     entry: $skill->entry,
+                    hints: SkillEntry::fromRisk($skill->resolvedRiskLevel),
                 );
             }
 
@@ -135,6 +163,7 @@ final class SkillRegistry
                 skillClass: $className,
                 icon: $skill->icon,
                 entry: $skill->entry,
+                hints: SkillEntry::fromRisk($skill->resolvedRiskLevel),
             );
         } catch (\Throwable $e) {
             // A skill that can't be built is dropped from the manifest — whether
@@ -163,6 +192,78 @@ final class SkillRegistry
 
             return null;
         }
+    }
+
+    /**
+     * An #[AsTool] as the planner's manifest entry. Core reads the tool, so the
+     * manifest and an MCP client see the same name, schema and hints; the risk
+     * level is derived from the hints for the screens that show it.
+     *
+     * @param ReflectionClass<object> $ref
+     */
+    private function toolEntry(ReflectionClass $ref, AsTool $tool): ?SkillEntry
+    {
+        if (!$tool->resolvedAllowed) {
+            return null;
+        }
+        $definition = (new ToolRegistry())->define($ref, $tool);
+        if ($definition->command === null && !$ref->implementsInterface(ToolInterface::class)) {
+            throw new \ValueError('A tool that is not a console command must implement ' . ToolInterface::class . '.');
+        }
+
+        return new SkillEntry(
+            name: $definition->name,
+            sourceCommand: $definition->command,
+            summary: $definition->summary,
+            useWhen: $definition->useWhen,
+            avoidWhen: $definition->avoidWhen,
+            riskLevel: SkillEntry::riskOf($definition->destructive, $definition->idempotent),
+            confirmation: AiConfirmationMode::from($definition->confirmation->value),
+            supportsDryRun: $definition->supportsDryRun,
+            argumentPolicy: AiArgumentPolicy::from($definition->argumentPolicy->value),
+            inputs: self::inputsOf($definition),
+            channels: $definition->surfaces,
+            executionKind: AiExecutionKind::DirectCommand,
+            skillClass: $definition->command === null ? $definition->class : null,
+            title: $definition->title,
+            hints: [
+                'readOnly' => $definition->readOnly,
+                'destructive' => $definition->destructive,
+                'idempotent' => $definition->idempotent,
+                'openWorld' => $definition->openWorld,
+            ],
+        );
+    }
+
+    /**
+     * The tool's JSON Schema as the manifest's inputs: a boolean is a flag,
+     * as a console switch is.
+     *
+     * @return array<string, array{type: string, required: bool, description: string}>
+     */
+    private static function inputsOf(ToolDefinition $tool): array
+    {
+        $properties = $tool->inputSchema['properties'] ?? [];
+        $properties = $properties instanceof \stdClass ? get_object_vars($properties) : (is_array($properties) ? $properties : []);
+        $required = $tool->inputSchema['required'] ?? [];
+        $required = is_array($required) ? $required : [];
+        $inputs = [];
+        foreach ($properties as $name => $property) {
+            $property = is_array($property) ? $property : [];
+            $type = $property['type'] ?? 'string';
+            $description = $property['description'] ?? '';
+            $inputs[(string) $name] = [
+                'type' => match ($type) {
+                    'boolean' => 'flag',
+                    'array' => 'array',
+                    default => 'string',
+                },
+                'required' => in_array($name, $required, true),
+                'description' => is_string($description) ? $description : '',
+            ];
+        }
+
+        return $inputs;
     }
 
     /**

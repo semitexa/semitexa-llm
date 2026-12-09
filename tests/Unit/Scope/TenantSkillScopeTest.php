@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\ModuleRegistry;
 use Semitexa\Core\Support\TenantModuleScopeResolver;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Llm\Application\Service\SkillRegistry;
 use Semitexa\Llm\Application\Service\TenantSkillScope;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
@@ -31,7 +33,7 @@ final class TenantSkillScopeTest extends TestCase
         $discovery = new ClassDiscovery();
 
         self::assertSame(
-            count($discovery->findClassesWithAttribute(\Semitexa\Llm\Attribute\AsAiSkill::class)),
+            count(SkillRegistry::skillClasses($discovery)),
             count($scope->classesFor(SkillScope::unrestricted(), $discovery)),
         );
     }
@@ -120,8 +122,7 @@ final class TenantSkillScopeTest extends TestCase
                 }
             }
         }
-        /** @var list<class-string> $all */
-        $all = $discovery->findClassesWithAttribute(AsAiSkill::class);
+        $all = SkillRegistry::skillClasses($discovery);
         $consoles = array_values(array_filter(
             $all,
             static function (string $class) use ($registry, $packaged): bool {
@@ -145,6 +146,7 @@ final class TenantSkillScopeTest extends TestCase
         self::assertTrue(TenantSkillScope::isOperatorOnly(PositionalOperatorOnlySkillFixture::class), 'a positional true is not missed');
         self::assertFalse(TenantSkillScope::isOperatorOnly(EverybodysSkillFixture::class));
         self::assertFalse(TenantSkillScope::isOperatorOnly(ExplicitlyEverybodysSkillFixture::class));
+        self::assertTrue(TenantSkillScope::isOperatorOnly(OperatorOnlyToolFixture::class), 'an #[AsTool] says it too');
     }
 
     #[Test]
@@ -183,5 +185,10 @@ final class EverybodysSkillFixture
 
 #[AsAiSkill(name: 'fixture-everybody-explicit', channels: ['ui'], operatorOnly: false)]
 final class ExplicitlyEverybodysSkillFixture
+{
+}
+
+#[AsTool(name: 'operator-only-tool-fixture', operatorOnly: true)]
+final class OperatorOnlyToolFixture
 {
 }

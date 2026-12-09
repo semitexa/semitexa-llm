@@ -25,7 +25,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
-#[AsCommand(name: 'ai', description: 'Start an interactive AI assistant backed by a local LLM. Uses skills defined with #[AsAiSkill].')]
+#[AsCommand(name: 'ai', description: 'Start an interactive AI assistant backed by a local LLM. Uses tools declared with #[AsTool].')]
 final class AiAssistantCommand extends Command
 {
     /**
@@ -41,7 +41,7 @@ final class AiAssistantCommand extends Command
     {
         $this
             ->setName('ai')
-            ->setDescription('Start an interactive AI assistant backed by a local LLM. Uses skills defined with #[AsAiSkill].')
+            ->setDescription('Start an interactive AI assistant backed by a local LLM. Uses tools declared with #[AsTool].')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Show what would be executed without running anything')
             ->addOption('yes', 'y', InputOption::VALUE_NONE, 'Skip confirmation prompts and execute all proposed skills automatically');
     }
@@ -79,7 +79,7 @@ final class AiAssistantCommand extends Command
         $manifest = $registry->buildManifest()->forChannels([self::CHANNEL]);
 
         if ($manifest->isEmpty()) {
-            $io->warning('No AI skills are registered. Add #[AsAiSkill] to command classes to enable skill execution.');
+            $io->warning('No tools are registered. Add #[AsTool] to a command or a ToolInterface class.');
         } else {
             $io->text(sprintf('%d skill(s) available. Run `ai:skills` to see them.', count($manifest->skills())));
         }

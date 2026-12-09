@@ -19,7 +19,7 @@ use Semitexa\Core\Attribute\Capability;
  */
 #[Capability(
     id: 'llm.skills',
-    summary: 'Model-facing skills declared with #[AsAiSkill] and personas with #[AsAiPersona], executed by a planner that keeps history and calls tools.',
+    summary: 'Model-facing tools declared with #[AsTool] (core; #[AsAiSkill] is deprecated) and personas with #[AsAiPersona], executed by a planner that keeps history and calls tools.',
     useWhen: 'The application should act on what a user asked in prose rather than on a form they filled in.',
     avoidWhen: 'The decision is deterministic. A rule you can write down does not need a model to reach it.',
     replaces: [

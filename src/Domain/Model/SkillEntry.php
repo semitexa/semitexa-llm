@@ -47,7 +47,48 @@ final readonly class SkillEntry
         public ?string $icon = null,
         /** UI-skill: entry route whose GET response renders inside the dialog. */
         public ?string $entry = null,
+        /** MCP's title: a short name for people. Null for a skill declared with #[AsAiSkill]. */
+        public ?string $title = null,
+        /**
+         * MCP's hints. A tool declared with #[AsTool] says them; for an
+         * #[AsAiSkill] they come from its risk level (see fromRisk()).
+         *
+         * @var array{readOnly: bool, destructive: bool, idempotent: bool, openWorld: bool}|null
+         */
+        public ?array $hints = null,
     ) {}
+
+    /**
+     * The risk level a tool's hints stand for: destructive and idempotent is
+     * medium (a clear, a reset), destructive alone is high, anything else low.
+     * It is the inverse of fromRisk(), so a skill moved from #[AsAiSkill] keeps
+     * the level it had. For display only: nothing gates on it; confirmation
+     * and the hints are what a caller acts on.
+     */
+    public static function riskOf(bool $destructive, bool $idempotent): AiRiskLevel
+    {
+        return match (true) {
+            $destructive && $idempotent => AiRiskLevel::Medium,
+            $destructive => AiRiskLevel::High,
+            default => AiRiskLevel::Low,
+        };
+    }
+
+    /**
+     * MCP's hints for an #[AsAiSkill] risk level. Read-only is never assumed:
+     * a low-risk skill may still change something.
+     *
+     * @return array{readOnly: bool, destructive: bool, idempotent: bool, openWorld: bool}
+     */
+    public static function fromRisk(AiRiskLevel $risk): array
+    {
+        return [
+            'readOnly' => false,
+            'destructive' => $risk !== AiRiskLevel::Low,
+            'idempotent' => $risk === AiRiskLevel::Medium,
+            'openWorld' => true,
+        ];
+    }
 
     /**
      * A UI-skill raises a persistent interactive dialog surface (Focus), rather
