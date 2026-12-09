@@ -29,8 +29,10 @@ final class TenantSkillScopeTest extends TestCase
     #[Test]
     public function the_operator_scope_keeps_every_discovered_skill(): void
     {
+        // verify:accept-test-change the count of both attributes is pinned by ToolsReadAsSkillsTest::both_attributes_are_discovered_once_each; here the scope keeps all of them
         $scope = new TenantSkillScope();
         $discovery = new ClassDiscovery();
+        self::assertGreaterThan(0, count(SkillRegistry::skillClasses($discovery)), 'this install declares tools, so the comparison is not of two empty lists');
 
         self::assertSame(
             count(SkillRegistry::skillClasses($discovery)),

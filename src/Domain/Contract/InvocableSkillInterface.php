@@ -15,7 +15,9 @@ namespace Semitexa\Llm\Domain\Contract;
  */
 /**
  * @deprecated since 2026-12: implement {@see \Semitexa\Core\Tool\ToolInterface} and declare
- *             #[AsTool] (semitexa/core). Read for two releases, then removed.
+ *             #[AsTool] (semitexa/core). A skill that is also on the 'ui' channel keeps
+ *             #[AsAiSkill] until llm reads #[AsApp]: 'ui' is not a tool surface, and
+ *             a tool declaring it is left out whole. Read for two releases, then removed.
  */
 interface InvocableSkillInterface
 {

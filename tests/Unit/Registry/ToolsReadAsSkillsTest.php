@@ -61,6 +61,52 @@ final class ToolsReadAsSkillsTest extends TestCase
     }
 
     #[Test]
+    public function one_name_is_one_entry_and_an_abstract_tool_is_left_out(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([
+            ToolsFixtureNoteTwin::class,
+            ToolsFixtureNote::class,
+            ToolsFixtureAbstract::class,
+            ToolsFixtureLegacyNote::class,
+        ]);
+
+        self::assertSame(['tools-fixture-note'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
+        self::assertSame(ToolsFixtureNote::class, $manifest->skills[0]->skillClass, 'the first by class name, whatever the order found');
+    }
+
+    #[Test]
+    public function a_declared_integer_keeps_its_type(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureCounter::class]);
+
+        self::assertSame(['type' => 'integer', 'required' => true, 'description' => 'How many'], $manifest->skills[0]->inputs['count'] ?? null);
+    }
+
+    #[Test]
+    public function both_attributes_are_discovered_once_each(): void
+    {
+        $discovery = new class extends \Semitexa\Core\Discovery\ClassDiscovery {
+            public function __construct()
+            {
+            }
+
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return match ($attributeClass) {
+                    AsTool::class => [ToolsFixtureNote::class, ToolsFixtureNewCommand::class],
+                    AsAiSkill::class => [ToolsFixtureOldCommand::class, ToolsFixtureNote::class],
+                    default => [],
+                };
+            }
+        };
+
+        self::assertSame(
+            [ToolsFixtureNote::class, ToolsFixtureNewCommand::class, ToolsFixtureOldCommand::class],
+            SkillRegistry::skillClasses($discovery),
+        );
+    }
+
+    #[Test]
     public function the_risk_level_round_trips_through_the_hints(): void
     {
         foreach (AiRiskLevel::cases() as $risk) {
@@ -147,5 +193,45 @@ final class ToolsFixtureNote implements ToolInterface
         }
 
         return ToolResult::text("noted {$text} on {$call->surface}");
+    }
+}
+
+/** Takes ToolsFixtureNote's name: left out, with a warning. */
+#[AsTool(name: 'tools-fixture-note', surfaces: ['web'])]
+final class ToolsFixtureNoteTwin implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('twin');
+    }
+}
+
+#[AsTool(name: 'tools-fixture-abstract', surfaces: ['web'])]
+abstract class ToolsFixtureAbstract implements ToolInterface
+{
+}
+
+/** An old skill under a tool's name: the tool keeps it. */
+#[AsAiSkill(name: 'tools-fixture-note', channels: ['web'])]
+final class ToolsFixtureLegacyNote implements \Semitexa\Llm\Domain\Contract\InvocableSkillInterface
+{
+    public function invoke(array $arguments): string
+    {
+        return 'legacy';
+    }
+}
+
+#[AsTool(
+    name: 'tools-fixture-counter',
+    readOnly: true,
+    requiredArguments: ['count'],
+    inputSchema: ['properties' => ['count' => ['type' => 'integer', 'description' => 'How many']]],
+    surfaces: ['web'],
+)]
+final class ToolsFixtureCounter implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
     }
 }

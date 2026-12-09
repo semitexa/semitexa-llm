@@ -9,7 +9,6 @@ use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolDefinition;
-use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolRegistry;
 use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
 use Semitexa\Llm\Domain\Enum\AiExecutionKind;
@@ -56,12 +55,38 @@ final class SkillRegistry
      */
     public function buildManifestFromClasses(array $classes): SkillManifest
     {
+        // #[AsTool] classes are read by core's registry, which already leaves
+        // out an abstract class, a name taken twice and a class that is a tool
+        // and an app, so the manifest offers what an MCP client is offered.
+        $toolClasses = array_values(array_filter($classes, static fn (string $class): bool => class_exists($class)
+            && (new ReflectionClass($class))->getAttributes(AsTool::class) !== []));
         $entries = [];
-        foreach ($classes as $className) {
+        $taken = [];
+        foreach ((new ToolRegistry())->fromClasses($toolClasses) as $definition) {
+            $entry = $this->toolEntry($definition);
+            $entries[] = $entry;
+            $taken[$entry->name] = $definition->class;
+        }
+
+        $legacy = array_values(array_diff($classes, $toolClasses));
+        sort($legacy);
+        foreach ($legacy as $className) {
             $entry = $this->buildEntry($className);
-            if ($entry !== null) {
-                $entries[] = $entry;
+            if ($entry === null) {
+                continue;
             }
+            // One name, one entry: the planner and findSkill() key by name, so a
+            // second entry would shadow the first (CodeRabbit, llm#40).
+            if (isset($taken[$entry->name])) {
+                StaticLoggerBridge::warning('llm', 'A skill was left out: its name is taken', [
+                    'class' => $className,
+                    'name' => $entry->name,
+                    'taken_by' => $taken[$entry->name],
+                ]);
+                continue;
+            }
+            $entries[] = $entry;
+            $taken[$entry->name] = $className;
         }
 
         usort($entries, static fn(SkillEntry $a, SkillEntry $b): int => strcmp($a->name, $b->name));
@@ -77,11 +102,6 @@ final class SkillRegistry
     {
         try {
             $ref = new ReflectionClass($className);
-
-            $toolAttrs = $ref->getAttributes(AsTool::class);
-            if ($toolAttrs !== []) {
-                return $this->toolEntry($ref, $toolAttrs[0]->newInstance());
-            }
 
             $skillAttrs = $ref->getAttributes(AsAiSkill::class);
             if ($skillAttrs === []) {
@@ -195,22 +215,12 @@ final class SkillRegistry
     }
 
     /**
-     * An #[AsTool] as the planner's manifest entry. Core reads the tool, so the
+     * An #[AsTool] as the planner's manifest entry. Core read the tool, so the
      * manifest and an MCP client see the same name, schema and hints; the risk
      * level is derived from the hints for the screens that show it.
-     *
-     * @param ReflectionClass<object> $ref
      */
-    private function toolEntry(ReflectionClass $ref, AsTool $tool): ?SkillEntry
+    private function toolEntry(ToolDefinition $definition): SkillEntry
     {
-        if (!$tool->resolvedAllowed) {
-            return null;
-        }
-        $definition = (new ToolRegistry())->define($ref, $tool);
-        if ($definition->command === null && !$ref->implementsInterface(ToolInterface::class)) {
-            throw new \ValueError('A tool that is not a console command must implement ' . ToolInterface::class . '.');
-        }
-
         return new SkillEntry(
             name: $definition->name,
             sourceCommand: $definition->command,
@@ -253,9 +263,14 @@ final class SkillRegistry
             $type = $property['type'] ?? 'string';
             $description = $property['description'] ?? '';
             $inputs[(string) $name] = [
+                // A declared integer or number keeps its type, which the planner
+                // passes on (CodeRabbit, llm#40); an object has no flat form
+                // here and is taken as a string.
                 'type' => match ($type) {
                     'boolean' => 'flag',
                     'array' => 'array',
+                    'integer' => 'integer',
+                    'number' => 'number',
                     default => 'string',
                 },
                 'required' => in_array($name, $required, true),

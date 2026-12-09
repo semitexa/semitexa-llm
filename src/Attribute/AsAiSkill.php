@@ -15,7 +15,9 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * @deprecated since 2026-12: use #[AsTool] from semitexa/core (Semitexa\Core\Tool\AsTool).
  *             riskLevel becomes MCP's hints (low: destructive: false; medium: destructive
  *             and idempotent; high: destructive), channels becomes surfaces, and a 'ui'
- *             skill becomes an app of semitexa/os. Read for two releases, then removed.
+ *             skill becomes #[AsApp] (core). Surfaces are lowercase words ('Web' is
+ *             refused), and 'ui' is not one: a skill on 'ui' and another channel keeps
+ *             this attribute until llm reads #[AsApp]. Read for two releases, then removed.
  */
 #[Attribute(Attribute::TARGET_CLASS)]
 final class AsAiSkill
