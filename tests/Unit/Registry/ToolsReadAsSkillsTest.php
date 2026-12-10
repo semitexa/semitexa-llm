@@ -83,6 +83,14 @@ final class ToolsReadAsSkillsTest extends TestCase
     }
 
     #[Test]
+    public function a_tool_with_an_object_input_stays_off_the_assistant(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureFiltered::class, ToolsFixtureCounter::class]);
+
+        self::assertSame(['tools-fixture-counter'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
+    }
+
+    #[Test]
     public function both_attributes_are_discovered_once_each(): void
     {
         $discovery = new class extends \Semitexa\Core\Discovery\ClassDiscovery {
@@ -229,6 +237,20 @@ final class ToolsFixtureLegacyNote implements \Semitexa\Llm\Domain\Contract\Invo
     surfaces: ['web'],
 )]
 final class ToolsFixtureCounter implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}
+
+#[AsTool(
+    name: 'tools-fixture-filtered',
+    readOnly: true,
+    inputSchema: ['properties' => ['filters' => ['type' => 'object', 'properties' => ['tag' => ['type' => 'string']]]]],
+    surfaces: ['web'],
+)]
+final class ToolsFixtureFiltered implements ToolInterface
 {
     public function call(array $arguments, ToolCall $call): ToolResult
     {

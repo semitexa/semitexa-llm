@@ -63,7 +63,19 @@ final class SkillRegistry
         $entries = [];
         $taken = [];
         foreach ((new ToolRegistry())->fromClasses($toolClasses) as $definition) {
-            $entry = $this->toolEntry($definition);
+            $flat = self::flatInputsOf($definition);
+            if ($flat === null) {
+                // The planner's function schema is one level of scalar or list
+                // inputs. An object input would reach it as a string without
+                // its constraints, so the tool stays on MCP, which gets the
+                // whole schema, and off the assistant (CodeRabbit, llm#40).
+                StaticLoggerBridge::warning('llm', 'A tool was left out of the assistant: it declares an object input', [
+                    'class' => $definition->class,
+                    'name' => $definition->name,
+                ]);
+                continue;
+            }
+            $entry = $this->toolEntry($definition, $flat);
             $entries[] = $entry;
             $taken[$entry->name] = $definition->class;
         }
@@ -219,7 +231,10 @@ final class SkillRegistry
      * manifest and an MCP client see the same name, schema and hints; the risk
      * level is derived from the hints for the screens that show it.
      */
-    private function toolEntry(ToolDefinition $definition): SkillEntry
+    /**
+     * @param array<string, array{type: string, required: bool, description: string}> $inputs
+     */
+    private function toolEntry(ToolDefinition $definition, array $inputs): SkillEntry
     {
         return new SkillEntry(
             name: $definition->name,
@@ -231,7 +246,7 @@ final class SkillRegistry
             confirmation: AiConfirmationMode::from($definition->confirmation->value),
             supportsDryRun: $definition->supportsDryRun,
             argumentPolicy: AiArgumentPolicy::from($definition->argumentPolicy->value),
-            inputs: self::inputsOf($definition),
+            inputs: $inputs,
             channels: $definition->surfaces,
             executionKind: AiExecutionKind::DirectCommand,
             skillClass: $definition->command === null ? $definition->class : null,
@@ -247,11 +262,12 @@ final class SkillRegistry
 
     /**
      * The tool's JSON Schema as the manifest's inputs: a boolean is a flag,
-     * as a console switch is.
+     * as a console switch is. Null when an input is an object, which the
+     * planner's flat schema cannot carry.
      *
-     * @return array<string, array{type: string, required: bool, description: string}>
+     * @return array<string, array{type: string, required: bool, description: string}>|null
      */
-    private static function inputsOf(ToolDefinition $tool): array
+    private static function flatInputsOf(ToolDefinition $tool): ?array
     {
         $properties = $tool->inputSchema['properties'] ?? [];
         $properties = $properties instanceof \stdClass ? get_object_vars($properties) : (is_array($properties) ? $properties : []);
@@ -262,17 +278,22 @@ final class SkillRegistry
             $property = is_array($property) ? $property : [];
             $type = $property['type'] ?? 'string';
             $description = $property['description'] ?? '';
+            // A declared integer or number keeps its type, which the planner
+            // passes on; an object has no flat form, so the caller leaves the
+            // tool out.
+            $flatType = match ($type) {
+                'boolean' => 'flag',
+                'array' => 'array',
+                'integer' => 'integer',
+                'number' => 'number',
+                'object' => null,
+                default => 'string',
+            };
+            if ($flatType === null) {
+                return null;
+            }
             $inputs[(string) $name] = [
-                // A declared integer or number keeps its type, which the planner
-                // passes on (CodeRabbit, llm#40); an object has no flat form
-                // here and is taken as a string.
-                'type' => match ($type) {
-                    'boolean' => 'flag',
-                    'array' => 'array',
-                    'integer' => 'integer',
-                    'number' => 'number',
-                    default => 'string',
-                },
+                'type' => $flatType,
                 'required' => in_array($name, $required, true),
                 'description' => is_string($description) ? $description : '',
             ];
