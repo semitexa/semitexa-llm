@@ -123,6 +123,24 @@ final class ToolsReadAsSkillsTest extends TestCase
     }
 
     #[Test]
+    public function an_apps_launch_arguments_reach_the_planner_as_an_old_ui_skills_did(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureAppWithArguments::class, ToolsFixtureLegacyUiWithArguments::class]);
+        $byName = [];
+        foreach ($manifest->skills as $entry) {
+            $byName[$entry->name] = $entry->toArray();
+        }
+
+        $new = $byName['ToolsFixtureAppWithArguments'];
+        $old = $byName['ToolsFixtureLegacyUiWithArguments'];
+        self::assertSame($old['inputs'], $new['inputs']);
+        self::assertSame($old['argument_policy'], $new['argument_policy']);
+        self::assertSame('allowlisted', $new['argument_policy']);
+        self::assertSame(['name', 'ref'], array_keys($new['inputs']));
+        self::assertSame('Exact ref.', $new['inputs']['ref']['description']);
+    }
+
+    #[Test]
     public function a_class_that_does_not_load_is_left_out_without_throwing(): void
     {
         /** @var list<class-string> $classes */
@@ -361,5 +379,15 @@ final class ToolsFixtureBrokenToolAppOff
 #[AsApp(name: 'ToolsFixtureAppOffWithLegacy', title: 'Off', entry: '/fixture/off-legacy', allowed: false)]
 #[AsAiSkill(name: 'ToolsFixtureAppOffWithLegacy', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
 final class ToolsFixtureAppOffWithLegacy
+{
+}
+
+#[AsApp(name: 'ToolsFixtureAppWithArguments', title: 'Args', entry: '/fixture/args', exposeArguments: ['name', 'ref'], argumentHints: ['name' => 'The page as named.', 'ref' => 'Exact ref.'])]
+final class ToolsFixtureAppWithArguments
+{
+}
+
+#[AsAiSkill(name: 'ToolsFixtureLegacyUiWithArguments', channels: ['ui'], confirmation: AiConfirmationMode::Never, riskLevel: AiRiskLevel::Low, argumentPolicy: 'allowlisted', exposeArguments: ['name', 'ref'], argumentHints: ['name' => 'The page as named.', 'ref' => 'Exact ref.'], entry: '/fixture/legacy-args')]
+final class ToolsFixtureLegacyUiWithArguments
 {
 }
