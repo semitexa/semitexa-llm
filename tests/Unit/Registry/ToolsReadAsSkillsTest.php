@@ -16,6 +16,7 @@ use Semitexa\Core\Tool\ToolResult;
 use Semitexa\Llm\Application\Service\SkillExecutor;
 use Semitexa\Llm\Application\Service\SkillRegistry;
 use Semitexa\Llm\Attribute\AsAiSkill;
+use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
 use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
 use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Llm\Domain\Model\SkillEntry;
@@ -116,7 +117,7 @@ final class ToolsReadAsSkillsTest extends TestCase
     #[Test]
     public function a_tool_or_app_switched_off_is_not_brought_back_by_its_old_attribute(): void
     {
-        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureToolOff::class, ToolsFixtureAppOffWithLegacy::class, ToolsFixtureCounter::class]);
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureToolOff::class, ToolsFixtureAppOffWithLegacy::class, ToolsFixtureBrokenToolAppOff::class, ToolsFixtureCounter::class]);
 
         self::assertSame(['tools-fixture-counter'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
     }
@@ -336,12 +337,25 @@ final class ToolsFixtureHalfMoved
 
 #[AsTool(name: 'tools-fixture-tool-off', surfaces: ['web'], allowed: false)]
 #[AsAiSkill(name: 'tools-fixture-tool-off', channels: ['web'])]
-final class ToolsFixtureToolOff implements ToolInterface
+final class ToolsFixtureToolOff implements ToolInterface, InvocableSkillInterface
 {
     public function call(array $arguments, ToolCall $call): ToolResult
     {
         return ToolResult::text('');
     }
+
+    // A legacy path that works on its own, so only the switch keeps it out.
+    public function invoke(array $arguments): string
+    {
+        return '';
+    }
+}
+
+#[AsTool(name: 'ToolsFixtureBrokenToolAppOff', surfaces: ['ui'])]
+#[AsApp(name: 'ToolsFixtureBrokenToolAppOff', title: 'Off', entry: '/fixture/broken-off', allowed: false)]
+#[AsAiSkill(name: 'ToolsFixtureBrokenToolAppOff', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
+final class ToolsFixtureBrokenToolAppOff
+{
 }
 
 #[AsApp(name: 'ToolsFixtureAppOffWithLegacy', title: 'Off', entry: '/fixture/off-legacy', allowed: false)]

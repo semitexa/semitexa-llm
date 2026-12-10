@@ -179,13 +179,20 @@ final class SkillRegistry
                 return false;
             }
             $ref = new ReflectionClass($class);
-            foreach ([...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class)] as $attribute) {
+            $attributes = [...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class)];
+        } catch (\Throwable) {
+            return false;
+        }
+        // Each attribute on its own: one that throws does not hide another
+        // that reads and says off (CodeRabbit, llm#41).
+        foreach ($attributes as $attribute) {
+            try {
                 if (!$attribute->newInstance()->resolvedAllowed) {
                     return true;
                 }
+            } catch (\Throwable) {
+                continue;
             }
-        } catch (\Throwable) {
-            return false;
         }
 
         return false;
