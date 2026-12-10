@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\ModuleRegistry;
 use Semitexa\Core\Support\TenantModuleScopeResolver;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Llm\Application\Service\SkillRegistry;
 use Semitexa\Llm\Application\Service\TenantSkillScope;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
@@ -27,11 +29,13 @@ final class TenantSkillScopeTest extends TestCase
     #[Test]
     public function the_operator_scope_keeps_every_discovered_skill(): void
     {
+        // verify:accept-test-change the count of both attributes is pinned by ToolsReadAsSkillsTest::both_attributes_are_discovered_once_each; here the scope keeps all of them
         $scope = new TenantSkillScope();
         $discovery = new ClassDiscovery();
+        self::assertGreaterThan(0, count(SkillRegistry::skillClasses($discovery)), 'this install declares tools, so the comparison is not of two empty lists');
 
         self::assertSame(
-            count($discovery->findClassesWithAttribute(\Semitexa\Llm\Attribute\AsAiSkill::class)),
+            count(SkillRegistry::skillClasses($discovery)),
             count($scope->classesFor(SkillScope::unrestricted(), $discovery)),
         );
     }
@@ -120,8 +124,7 @@ final class TenantSkillScopeTest extends TestCase
                 }
             }
         }
-        /** @var list<class-string> $all */
-        $all = $discovery->findClassesWithAttribute(AsAiSkill::class);
+        $all = SkillRegistry::skillClasses($discovery);
         $consoles = array_values(array_filter(
             $all,
             static function (string $class) use ($registry, $packaged): bool {
@@ -145,6 +148,7 @@ final class TenantSkillScopeTest extends TestCase
         self::assertTrue(TenantSkillScope::isOperatorOnly(PositionalOperatorOnlySkillFixture::class), 'a positional true is not missed');
         self::assertFalse(TenantSkillScope::isOperatorOnly(EverybodysSkillFixture::class));
         self::assertFalse(TenantSkillScope::isOperatorOnly(ExplicitlyEverybodysSkillFixture::class));
+        self::assertTrue(TenantSkillScope::isOperatorOnly(OperatorOnlyToolFixture::class), 'an #[AsTool] says it too');
     }
 
     #[Test]
@@ -183,5 +187,10 @@ final class EverybodysSkillFixture
 
 #[AsAiSkill(name: 'fixture-everybody-explicit', channels: ['ui'], operatorOnly: false)]
 final class ExplicitlyEverybodysSkillFixture
+{
+}
+
+#[AsTool(name: 'operator-only-tool-fixture', operatorOnly: true)]
+final class OperatorOnlyToolFixture
 {
 }
