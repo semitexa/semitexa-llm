@@ -7,6 +7,7 @@ namespace Semitexa\Llm\Tests\Unit\Registry;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Attribute\AsCommand;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolCall;
 use Semitexa\Core\Tool\ToolConfirmation;
@@ -15,6 +16,7 @@ use Semitexa\Core\Tool\ToolResult;
 use Semitexa\Llm\Application\Service\SkillExecutor;
 use Semitexa\Llm\Application\Service\SkillRegistry;
 use Semitexa\Llm\Attribute\AsAiSkill;
+use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
 use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
 use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Llm\Domain\Model\SkillEntry;
@@ -35,7 +37,8 @@ final class ToolsReadAsSkillsTest extends TestCase
         $entries = [];
         foreach ($manifest->skills as $entry) {
             $row = $entry->toArray();
-            unset($row['name'], $row['source_command']);
+            // verify:accept-test-change title and hints are new in toArray() and differ by design (a tool's own hints, an old skill's from its risk); the next test asserts both
+            unset($row['name'], $row['source_command'], $row['title'], $row['hints']);
             $entries[$entry->name] = $row;
         }
 
@@ -83,6 +86,52 @@ final class ToolsReadAsSkillsTest extends TestCase
     }
 
     #[Test]
+    public function an_app_is_a_ui_entry_that_runs_nothing(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureApp::class, ToolsFixtureAppOff::class, ToolsFixtureToolAndApp::class]);
+
+        self::assertSame(['ToolsFixtureApp'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills), 'an app switched off, and a class that is a tool and an app, are left out');
+        $app = $manifest->skills[0];
+        self::assertTrue($app->isUi());
+        self::assertSame(['ui'], $app->channels);
+        self::assertSame('sticky-note', $app->icon);
+        self::assertSame('/fixture/app', $app->entry);
+        self::assertSame('Fixture app', $app->title);
+        self::assertSame(ToolsFixtureApp::class, $app->skillClass);
+        self::assertSame(AiConfirmationMode::Never, $app->confirmation);
+        self::assertSame([], $app->inputs);
+        self::assertSame(['readOnly' => true, 'destructive' => false, 'idempotent' => true, 'openWorld' => false], $app->hints);
+        self::assertSame('Fixture app', $app->toArray()['title']);
+        self::assertSame($app->hints, $app->toArray()['hints']);
+    }
+
+    #[Test]
+    public function an_old_skill_still_works_when_core_refuses_its_new_attribute(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureHalfMoved::class]);
+
+        self::assertSame(['tools-fixture-half'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
+        self::assertTrue($manifest->skills[0]->isUi(), 'the #[AsAiSkill] entry, since #[AsTool] refuses ui');
+    }
+
+    #[Test]
+    public function a_tool_or_app_switched_off_is_not_brought_back_by_its_old_attribute(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureToolOff::class, ToolsFixtureAppOffWithLegacy::class, ToolsFixtureBrokenToolAppOff::class, ToolsFixtureCounter::class]);
+
+        self::assertSame(['tools-fixture-counter'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
+    }
+
+    #[Test]
+    public function a_class_that_does_not_load_is_left_out_without_throwing(): void
+    {
+        /** @var list<class-string> $classes */
+        $classes = ['Semitexa\\Llm\\Tests\\Unit\\Registry\\NoSuchToolClass', ToolsFixtureCounter::class];
+
+        self::assertSame(['tools-fixture-counter'], array_map(static fn (SkillEntry $e): string => $e->name, (new SkillRegistry())->buildManifestFromClasses($classes)->skills));
+    }
+
+    #[Test]
     public function a_tool_with_an_object_input_stays_off_the_assistant(): void
     {
         $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureFiltered::class, ToolsFixtureCounter::class]);
@@ -102,6 +151,7 @@ final class ToolsReadAsSkillsTest extends TestCase
             {
                 return match ($attributeClass) {
                     AsTool::class => [ToolsFixtureNote::class, ToolsFixtureNewCommand::class],
+                    AsApp::class => [ToolsFixtureApp::class],
                     AsAiSkill::class => [ToolsFixtureOldCommand::class, ToolsFixtureNote::class],
                     default => [],
                 };
@@ -109,7 +159,7 @@ final class ToolsReadAsSkillsTest extends TestCase
         };
 
         self::assertSame(
-            [ToolsFixtureNote::class, ToolsFixtureNewCommand::class, ToolsFixtureOldCommand::class],
+            [ToolsFixtureNote::class, ToolsFixtureNewCommand::class, ToolsFixtureApp::class, ToolsFixtureOldCommand::class],
             SkillRegistry::skillClasses($discovery),
         );
     }
@@ -256,4 +306,60 @@ final class ToolsFixtureFiltered implements ToolInterface
     {
         return ToolResult::text('');
     }
+}
+
+#[AsApp(name: 'ToolsFixtureApp', title: 'Fixture app', entry: '/fixture/app', icon: 'sticky-note', summary: 'Open the fixture.')]
+final class ToolsFixtureApp
+{
+}
+
+#[AsApp(name: 'ToolsFixtureAppOff', title: 'Off', entry: '/fixture/off', allowed: false)]
+final class ToolsFixtureAppOff
+{
+}
+
+#[AsTool(name: 'tools-fixture-tool-and-app', surfaces: ['web'])]
+#[AsApp(name: 'ToolsFixtureToolAndApp', title: 'Both', entry: '/fixture/both')]
+final class ToolsFixtureToolAndApp implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}
+
+/** Moved halfway: core refuses the 'ui' surface, the old attribute still opens it. */
+#[AsTool(name: 'tools-fixture-half', surfaces: ['ui'])]
+#[AsAiSkill(name: 'tools-fixture-half', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
+final class ToolsFixtureHalfMoved
+{
+}
+
+#[AsTool(name: 'tools-fixture-tool-off', surfaces: ['web'], allowed: false)]
+#[AsAiSkill(name: 'tools-fixture-tool-off', channels: ['web'])]
+final class ToolsFixtureToolOff implements ToolInterface, InvocableSkillInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+
+    // A legacy path that works on its own, so only the switch keeps it out.
+    public function invoke(array $arguments): string
+    {
+        return '';
+    }
+}
+
+#[AsTool(name: 'ToolsFixtureBrokenToolAppOff', surfaces: ['ui'])]
+#[AsApp(name: 'ToolsFixtureBrokenToolAppOff', title: 'Off', entry: '/fixture/broken-off', allowed: false)]
+#[AsAiSkill(name: 'ToolsFixtureBrokenToolAppOff', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
+final class ToolsFixtureBrokenToolAppOff
+{
+}
+
+#[AsApp(name: 'ToolsFixtureAppOffWithLegacy', title: 'Off', entry: '/fixture/off-legacy', allowed: false)]
+#[AsAiSkill(name: 'ToolsFixtureAppOffWithLegacy', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
+final class ToolsFixtureAppOffWithLegacy
+{
 }

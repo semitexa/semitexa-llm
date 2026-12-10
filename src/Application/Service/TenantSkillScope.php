@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\ModuleRegistry;
 use Semitexa\Core\Support\TenantModuleScopeResolver;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Model\ScopedSkillManifest;
@@ -150,7 +151,7 @@ final class TenantSkillScope
         }
 
         $ref = new \ReflectionClass($class);
-        foreach ([...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsAiSkill::class)] as $attribute) {
+        foreach ([...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class), ...$ref->getAttributes(AsAiSkill::class)] as $attribute) {
             $arguments = $attribute->getArguments();
             if (array_key_exists('operatorOnly', $arguments)) {
                 if ((bool) $arguments['operatorOnly']) {

@@ -99,6 +99,7 @@ final readonly class SkillEntry
         return in_array('ui', $this->channels, true);
     }
 
+    /** @return array<string, mixed> */
     public function toArray(): array
     {
         return [
@@ -118,6 +119,8 @@ final readonly class SkillEntry
             'icon' => $this->icon,
             'entry' => $this->entry,
             'is_ui' => $this->isUi(),
+            'title' => $this->title,
+            'hints' => $this->hints,
         ];
     }
 }
