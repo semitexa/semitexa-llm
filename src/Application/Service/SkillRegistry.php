@@ -101,6 +101,16 @@ final class SkillRegistry
             }
         }
 
+        // Switched off is an answer, not a refusal: a class whose #[AsTool] or
+        // #[AsApp] says allowed: false stays out, its old #[AsAiSkill] too
+        // (CodeRabbit, llm#41). Only a newer attribute that cannot be read
+        // falls back to the old one.
+        foreach ($classes as $className) {
+            if (!isset($read[$className]) && self::switchedOff($className)) {
+                $read[$className] = true;
+            }
+        }
+
         // What no newer attribute produced: an #[AsAiSkill], including one on a
         // class whose #[AsTool] or #[AsApp] core refused, which keeps working
         // as it did before the move (llm#40 review).
@@ -155,6 +165,30 @@ final class SkillRegistry
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    /**
+     * Whether $class carries an #[AsTool] or #[AsApp] that reads and says it
+     * is off. One that cannot be read is not off: it is refused, and the
+     * class's #[AsAiSkill], if any, still speaks for it.
+     */
+    private static function switchedOff(string $class): bool
+    {
+        try {
+            if (!class_exists($class)) {
+                return false;
+            }
+            $ref = new ReflectionClass($class);
+            foreach ([...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class)] as $attribute) {
+                if (!$attribute->newInstance()->resolvedAllowed) {
+                    return true;
+                }
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return false;
     }
 
     /**

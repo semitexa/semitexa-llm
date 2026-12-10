@@ -114,6 +114,14 @@ final class ToolsReadAsSkillsTest extends TestCase
     }
 
     #[Test]
+    public function a_tool_or_app_switched_off_is_not_brought_back_by_its_old_attribute(): void
+    {
+        $manifest = (new SkillRegistry())->buildManifestFromClasses([ToolsFixtureToolOff::class, ToolsFixtureAppOffWithLegacy::class, ToolsFixtureCounter::class]);
+
+        self::assertSame(['tools-fixture-counter'], array_map(static fn (SkillEntry $e): string => $e->name, $manifest->skills));
+    }
+
+    #[Test]
     public function a_class_that_does_not_load_is_left_out_without_throwing(): void
     {
         /** @var list<class-string> $classes */
@@ -323,5 +331,21 @@ final class ToolsFixtureToolAndApp implements ToolInterface
 #[AsTool(name: 'tools-fixture-half', surfaces: ['ui'])]
 #[AsAiSkill(name: 'tools-fixture-half', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
 final class ToolsFixtureHalfMoved
+{
+}
+
+#[AsTool(name: 'tools-fixture-tool-off', surfaces: ['web'], allowed: false)]
+#[AsAiSkill(name: 'tools-fixture-tool-off', channels: ['web'])]
+final class ToolsFixtureToolOff implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}
+
+#[AsApp(name: 'ToolsFixtureAppOffWithLegacy', title: 'Off', entry: '/fixture/off-legacy', allowed: false)]
+#[AsAiSkill(name: 'ToolsFixtureAppOffWithLegacy', channels: ['ui'], confirmation: AiConfirmationMode::Never)]
+final class ToolsFixtureAppOffWithLegacy
 {
 }
