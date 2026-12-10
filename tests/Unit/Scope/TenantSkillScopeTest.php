@@ -149,6 +149,7 @@ final class TenantSkillScopeTest extends TestCase
         self::assertFalse(TenantSkillScope::isOperatorOnly(EverybodysSkillFixture::class));
         self::assertFalse(TenantSkillScope::isOperatorOnly(ExplicitlyEverybodysSkillFixture::class));
         self::assertTrue(TenantSkillScope::isOperatorOnly(OperatorOnlyToolFixture::class), 'an #[AsTool] says it too');
+        self::assertTrue(TenantSkillScope::isOperatorOnly(OperatorOnlyAppFixture::class), 'an #[AsApp] says it too');
     }
 
     #[Test]
@@ -166,6 +167,24 @@ final class TenantSkillScopeTest extends TestCase
         $scope = new TenantSkillScope();
 
         self::assertSame([OperatorOnlySkillFixture::class, EverybodysSkillFixture::class], $scope->classesFor(SkillScope::unrestricted(), $discovery));
+        self::assertSame([EverybodysSkillFixture::class], $scope->classesFor(SkillScope::forTenant('museum'), $discovery));
+    }
+
+    #[Test]
+    public function no_tenant_receives_an_operator_only_tool_or_app(): void
+    {
+        $discovery = new class extends ClassDiscovery {
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return [OperatorOnlyToolFixture::class, OperatorOnlyAppFixture::class, EverybodysSkillFixture::class];
+            }
+        };
+        $scope = new TenantSkillScope();
+
+        self::assertSame(
+            [OperatorOnlyToolFixture::class, OperatorOnlyAppFixture::class, EverybodysSkillFixture::class],
+            $scope->classesFor(SkillScope::unrestricted(), $discovery),
+        );
         self::assertSame([EverybodysSkillFixture::class], $scope->classesFor(SkillScope::forTenant('museum'), $discovery));
     }
 }
@@ -187,6 +206,11 @@ final class EverybodysSkillFixture
 
 #[AsAiSkill(name: 'fixture-everybody-explicit', channels: ['ui'], operatorOnly: false)]
 final class ExplicitlyEverybodysSkillFixture
+{
+}
+
+#[\Semitexa\Core\Tool\AsApp(name: 'OperatorOnlyAppFixture', title: 'Operator', entry: '/fixture/operator', operatorOnly: true)]
+final class OperatorOnlyAppFixture
 {
 }
 

@@ -7,10 +7,12 @@ namespace Semitexa\Llm\Application\Service;
 use ReflectionClass;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolDefinition;
 use Semitexa\Core\Tool\ToolRegistry;
 use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
+use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Llm\Domain\Enum\AiExecutionKind;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
@@ -34,8 +36,8 @@ final class SkillRegistry
     }
 
     /**
-     * Every class an agent may call: #[AsTool] (core) and the deprecated
-     * #[AsAiSkill] it replaces.
+     * Every class the assistant may offer: #[AsTool] and #[AsApp] (core), and
+     * the deprecated #[AsAiSkill] they replace.
      *
      * @return list<class-string>
      */
@@ -44,6 +46,7 @@ final class SkillRegistry
         /** @var list<class-string> $classes */
         $classes = array_values(array_unique(array_merge(
             $discovery->findClassesWithAttribute(AsTool::class),
+            $discovery->findClassesWithAttribute(AsApp::class),
             $discovery->findClassesWithAttribute(AsAiSkill::class),
         )));
 
@@ -58,11 +61,12 @@ final class SkillRegistry
         // #[AsTool] classes are read by core's registry, which already leaves
         // out an abstract class, a name taken twice and a class that is a tool
         // and an app, so the manifest offers what an MCP client is offered.
-        $toolClasses = array_values(array_filter($classes, static fn (string $class): bool => class_exists($class)
-            && (new ReflectionClass($class))->getAttributes(AsTool::class) !== []));
+        $toolClasses = array_values(array_filter($classes, static fn (string $class): bool => self::carries($class, AsTool::class)));
         $entries = [];
         $taken = [];
+        $read = [];
         foreach ((new ToolRegistry())->fromClasses($toolClasses) as $definition) {
+            $read[$definition->class] = true;
             $flat = self::flatInputsOf($definition);
             if ($flat === null) {
                 // The planner's function schema is one level of scalar or list
@@ -80,15 +84,38 @@ final class SkillRegistry
             $taken[$entry->name] = $definition->class;
         }
 
-        $legacy = array_values(array_diff($classes, $toolClasses));
+        // An app opens a window; a class that is also a tool is neither (core
+        // leaves it out of the tools, and it is left out of the apps here).
+        $appClasses = array_values(array_filter(
+            $classes,
+            static fn (string $class): bool => self::carries($class, AsApp::class) && !self::carries($class, AsTool::class),
+        ));
+        sort($appClasses);
+        /** @var list<SkillEntry|null> $later */
+        $later = [];
+        foreach ($appClasses as $className) {
+            $entry = $this->appEntry($className);
+            if ($entry !== null) {
+                $read[$className] = true;
+                $later[] = $entry;
+            }
+        }
+
+        // What no newer attribute produced: an #[AsAiSkill], including one on a
+        // class whose #[AsTool] or #[AsApp] core refused, which keeps working
+        // as it did before the move (llm#40 review).
+        $legacy = array_values(array_filter($classes, static fn (string $class): bool => !isset($read[$class])));
         sort($legacy);
         foreach ($legacy as $className) {
-            $entry = $this->buildEntry($className);
+            $later[] = $this->buildEntry($className);
+        }
+        foreach ($later as $entry) {
             if ($entry === null) {
                 continue;
             }
             // One name, one entry: the planner and findSkill() key by name, so a
             // second entry would shadow the first (CodeRabbit, llm#40).
+            $className = $entry->skillClass ?? (string) $entry->sourceCommand;
             if (isset($taken[$entry->name])) {
                 StaticLoggerBridge::warning('llm', 'A skill was left out: its name is taken', [
                     'class' => $className,
@@ -107,6 +134,70 @@ final class SkillRegistry
             artifact: 'semitexa.ai-skills/v1',
             generatedAt: (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
             skills: $entries,
+        );
+    }
+
+    /**
+     * Whether $class loads and carries $attribute. A class that cannot be
+     * loaded carries nothing here: building the manifest never throws for
+     * one class (llm#40 review).
+     *
+     * @param class-string $attribute
+     */
+    private static function carries(string $class, string $attribute): bool
+    {
+        try {
+            if (!class_exists($class)) {
+                return false;
+            }
+
+            return (new ReflectionClass($class))->getAttributes($attribute) !== [];
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * An #[AsApp] as the planner's manifest entry: the 'ui' channel, nothing
+     * to run, no arguments, opened without asking. Null when it is switched
+     * off or cannot be read (logged with its class).
+     *
+     * @param class-string $className
+     */
+    private function appEntry(string $className): ?SkillEntry
+    {
+        try {
+            $app = (new ReflectionClass($className))->getAttributes(AsApp::class)[0]->newInstance();
+        } catch (\Throwable $e) {
+            StaticLoggerBridge::warning('llm', 'An app was left out: its #[AsApp] cannot be read', [
+                'class' => $className,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+        if (!$app->resolvedAllowed) {
+            return null;
+        }
+
+        return new SkillEntry(
+            name: $app->name,
+            sourceCommand: null,
+            summary: $app->summary ?? '',
+            useWhen: $app->useWhen ?? '',
+            avoidWhen: $app->avoidWhen ?? '',
+            riskLevel: AiRiskLevel::Low,
+            confirmation: AiConfirmationMode::Never,
+            supportsDryRun: false,
+            argumentPolicy: AiArgumentPolicy::None,
+            inputs: [],
+            channels: ['ui'],
+            executionKind: AiExecutionKind::DirectCommand,
+            skillClass: $className,
+            icon: $app->icon,
+            entry: $app->entry,
+            title: $app->title,
+            hints: ['readOnly' => true, 'destructive' => false, 'idempotent' => true, 'openWorld' => false],
         );
     }
 
