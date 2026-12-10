@@ -6,10 +6,9 @@ namespace Semitexa\Llm\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Discovery\ClassDiscovery;
-use Semitexa\Core\ModuleRegistry;
-use Semitexa\Core\Support\TenantModuleScopeResolver;
 use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolTenantScope;
 use Semitexa\Llm\Attribute\AsAiSkill;
 use Semitexa\Llm\Domain\Model\ScopedSkillManifest;
 use Semitexa\Llm\Domain\Model\SkillManifest;
@@ -23,7 +22,7 @@ use Semitexa\Llm\Domain\Model\SkillScope;
  * the third is the one worth stating plainly:
  *
  *  - the module is mapped to tenants → only those tenants' admins get it;
- *  - the module ships with the framework (a vendor/composer package: the OS
+ *  - the module ships with the framework (a semitexa/* package: the OS
  *    shell's own notes, calendar, theme and locale skills) → everyone gets it,
  *    because those act on the console and the session, not on site content;
  *  - the module is a PROJECT module mapped to no tenant → the operator only.
@@ -35,13 +34,14 @@ use Semitexa\Llm\Domain\Model\SkillScope;
  * (server commands, the client registry, anything under src/modules that was
  * never listed for a tenant) lands in every site admin's manifest. It is
  * precisely the module nobody scoped that is most likely to be dangerous.
+ *
+ * The module rule is core's {@see ToolTenantScope::moduleAllows()}, the one
+ * the MCP endpoint applies to tools, so a skill and a tool of one module are
+ * scoped alike.
  */
 #[AsService]
 final class TenantSkillScope
 {
-    /** Module types that ship as packages rather than as this project's own code. */
-    private const PACKAGED = ['vendor', 'composer'];
-
     /**
      * The skills this scope owns that are exposed on at least one of $channels.
      *
@@ -96,44 +96,16 @@ final class TenantSkillScope
         }
 
         $tenantId = (string) $scope->tenantId;
-        $registry = new ModuleRegistry();
-        $packaged = $this->packagedModuleNames($registry);
+        $modules = new ToolTenantScope();
 
         $kept = [];
         foreach ($all as $class) {
-            if ($this->isVisible($class, $tenantId, $registry, $packaged)) {
+            if (!self::isOperatorOnly($class) && $modules->moduleAllows($class, $tenantId)) {
                 $kept[] = $class;
             }
         }
 
         return $kept;
-    }
-
-    /**
-     * @param class-string $class
-     * @param array<string, true> $packaged
-     */
-    private function isVisible(string $class, string $tenantId, ModuleRegistry $registry, array $packaged): bool
-    {
-        if (self::isOperatorOnly($class)) {
-            return false;
-        }
-
-        $module = $registry->getModuleNameForClass($class);
-
-        // A skill outside every module is project code with no module to scope
-        // it by; treat it the way an unmapped project module is treated.
-        if ($module === null || $module === '' || $module === 'project') {
-            return false;
-        }
-
-        $tenants = TenantModuleScopeResolver::scopesForModule($module);
-
-        if ($tenants !== []) {
-            return in_array($tenantId, $tenants, true);
-        }
-
-        return isset($packaged[$module]);
     }
 
     /**
@@ -172,25 +144,5 @@ final class TenantSkillScope
         }
 
         return false;
-    }
-
-    /**
-     * @return array<string, true>
-     */
-    private function packagedModuleNames(ModuleRegistry $registry): array
-    {
-        $names = [];
-
-        foreach (self::PACKAGED as $type) {
-            foreach ($registry->getModulesByType($type) as $module) {
-                $names[(string) $module['name']] = true;
-
-                foreach ($module['aliases'] as $alias) {
-                    $names[(string) $alias] = true;
-                }
-            }
-        }
-
-        return $names;
     }
 }
