@@ -7,26 +7,19 @@ namespace Semitexa\Llm;
 use Semitexa\Core\Attribute\Capability;
 
 /**
- * What this package offers, for the capability catalog.
- *
- * Without this the package is invisible to anyone whose project has not
- * installed it - which is precisely the audience worth telling, since they are
- * the ones about to build it by hand. The convention is one `Capabilities` class
- * per package: a definite place to look, and a definite place for a guard to
- * check.
- *
- * Nothing reads this at runtime.
+ * What this package offers, for the capability catalog. The agent layer that
+ * used to be described here moved to semitexa/assistant.
  */
 #[Capability(
-    id: 'llm.skills',
-    summary: 'Model-facing tools declared with #[AsTool] (core; #[AsAiSkill] is deprecated) and personas with #[AsAiPersona], executed by a planner that keeps history and calls tools.',
-    useWhen: 'The application should act on what a user asked in prose rather than on a form they filled in.',
-    avoidWhen: 'The decision is deterministic. A rule you can write down does not need a model to reach it.',
+    id: 'llm.providers',
+    summary: 'One way to send a request to a language model and read its answer, whichever provider runs it: a local or remote Ollama, Gemini or Anthropic, with failover between them.',
+    useWhen: 'The application needs a model to write, summarise or classify text, and should not care which provider answers.',
+    avoidWhen: 'The model should pick and call the project\'s tools for a user; that is semitexa/assistant, which builds on this.',
     replaces: [
-        'direct HTTP calls to a provider with prompt strings inline in the handler',
-        'a hand-rolled loop parsing model output to decide which function to call',
+        'a provider SDK called directly from a handler, with its keys and retries inline',
+        'a hand-written switch over providers with no fallback when one is down',
     ],
-    seeAlso: 'semitexa/prompt',
+    seeAlso: 'semitexa/assistant',
 )]
 final class Capabilities
 {
