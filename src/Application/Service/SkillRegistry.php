@@ -220,6 +220,16 @@ final class SkillRegistry
         if (!$app->resolvedAllowed) {
             return null;
         }
+        // Launch arguments (what to open the window at) are strings the
+        // planner may set, each with its hint, as #[AsAiSkill] gave them.
+        $inputs = [];
+        foreach ($app->exposeArguments as $argument) {
+            $inputs[$argument] = [
+                'type' => 'string',
+                'required' => false,
+                'description' => $app->argumentHints[$argument] ?? '',
+            ];
+        }
 
         return new SkillEntry(
             name: $app->name,
@@ -230,8 +240,8 @@ final class SkillRegistry
             riskLevel: AiRiskLevel::Low,
             confirmation: AiConfirmationMode::Never,
             supportsDryRun: false,
-            argumentPolicy: AiArgumentPolicy::None,
-            inputs: [],
+            argumentPolicy: $inputs === [] ? AiArgumentPolicy::None : AiArgumentPolicy::Allowlisted,
+            inputs: $inputs,
             channels: ['ui'],
             executionKind: AiExecutionKind::DirectCommand,
             skillClass: $className,
