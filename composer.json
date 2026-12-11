@@ -11,6 +11,7 @@
   ],
   "require": {
     "php": "^8.4",
+    "semitexa/assistant": "*",
     "semitexa/cache": "*",
     "semitexa/core": ">=2026.12.10.1734 || dev-master",
     "semitexa/prompt": "*"
