@@ -12,7 +12,7 @@ One way to send a request to a model and read its answer, whichever provider run
 
 ## The agent layer moved
 
-The planner, skills, personas and conversations are now `semitexa/assistant` (`Semitexa\Assistant\...`). For one release the old `Semitexa\Llm\...` names still resolve to them when `semitexa/assistant` is installed; switch your imports.
+The planner, skills, personas and conversations are now `semitexa/assistant` (`Semitexa\Assistant\...`). For one release semitexa/llm requires semitexa/assistant, so a project that updates gets it, and the old `Semitexa\Llm\...` names still load as aliases of the new classes. Switch your imports: the aliases do not serve container injection by type, and the next release removes them together with this require.
 
 ## Key features
 

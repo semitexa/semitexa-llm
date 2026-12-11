@@ -5,9 +5,10 @@ declare(strict_types=1);
 /*
  * The agent layer moved to semitexa/assistant (tk-llm-assistant-package-split):
  * the planner, skills, personas and conversations. For one release an old
- * Semitexa\\Llm name still resolves, to its new Semitexa\\Assistant class,
- * when semitexa/assistant is installed. Require semitexa/assistant and use the
- * new names; these aliases are removed in the release after.
+ * Semitexa\\Llm name still resolves, to its new Semitexa\\Assistant class:
+ * semitexa/llm requires semitexa/assistant for that release, so a project that
+ * only requires llm (apartments) gets the classes the aliases point at. Use the
+ * new names; the aliases and that require are removed in the release after.
  *
  * In bootstrap/, outside src/, so class discovery never reads a class twice.
  */
