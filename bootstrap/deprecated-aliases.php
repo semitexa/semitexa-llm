@@ -30,7 +30,6 @@ spl_autoload_register(static function (string $class): void {
         'Semitexa\\Llm\\Application\\Service\\TenantSkillScope' => 'Semitexa\\Assistant\\Application\\Service\\TenantSkillScope',
         'Semitexa\\Llm\\Attribute\\AsAiPersona' => 'Semitexa\\Assistant\\Attribute\\AsAiPersona',
         'Semitexa\\Llm\\Attribute\\AsAiSkill' => 'Semitexa\\Assistant\\Attribute\\AsAiSkill',
-        'Semitexa\\Llm\\Capabilities' => 'Semitexa\\Assistant\\Capabilities',
         'Semitexa\\Llm\\Domain\\Contract\\AiPersonaInterface' => 'Semitexa\\Assistant\\Domain\\Contract\\AiPersonaInterface',
         'Semitexa\\Llm\\Domain\\Contract\\InvocableSkillInterface' => 'Semitexa\\Assistant\\Domain\\Contract\\InvocableSkillInterface',
         'Semitexa\\Llm\\Domain\\Enum\\AiArgumentPolicy' => 'Semitexa\\Assistant\\Domain\\Enum\\AiArgumentPolicy',
