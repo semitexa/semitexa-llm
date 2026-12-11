@@ -1,6 +1,6 @@
 # Semitexa LLM
 
-LLM assistant for Semitexa with console-based skill discovery and execution. Talks to a local Ollama, a remote Ollama, or Google Gemini.
+Connects Semitexa to language models: a local Ollama, a remote Ollama, Google Gemini or Anthropic, with failover between them and a health record per provider.
 
 ## Install
 
@@ -8,19 +8,17 @@ Included in every project created by the installer (https://semitexa.com/install
 
 ## Purpose
 
-Integrates LLM capabilities into the Semitexa CLI. Console commands marked with `#[AsAiSkill]` are discoverable by AI agents with structured metadata including risk assessment and execution policies.
+One way to send a request to a model and read its answer, whichever provider runs it. Code asks `LlmProviderResolver` for a provider and sends an `LlmRequest`; which backend answers is configuration.
 
-## Role in Semitexa
+## The agent layer moved
 
-Depends on `semitexa/core` for attribute discovery and the console command system. Skills are registered via `ClassDiscovery` and exposed to LLM agents as a structured manifest with execution constraints.
+The planner, skills, personas and conversations are now `semitexa/assistant` (`Semitexa\Assistant\...`). For one release the old `Semitexa\Llm\...` names still resolve to them when `semitexa/assistant` is installed; switch your imports.
 
-## Key Features
+## Key features
 
-- `#[AsAiSkill]` attribute for skill discovery, `#[AsAiPersona]` for personas
-- `SkillRegistry` builds the manifest from ClassDiscovery
-- Execution policies: `AiExecutionKind`, `AiRiskLevel`, `AiConfirmationMode`
-- Providers: `LocalOllamaProvider`, `RemoteOllamaProvider`, `GeminiProvider`, `AnthropicProvider`, selected by `LlmProviderResolver`
-- Console: `ai` (interactive assistant), `ai:skills` (list skills), `prompt:eval` (send a prompt to the configured model)
+- Providers: `LocalOllamaProvider`, `RemoteOllamaProvider`, `GeminiProvider`, `AnthropicProvider`, `ScriptedProvider` (tests), selected by `LlmProviderResolver`
+- `FailoverProvider` and `LlmProviderHealth`: the next provider when one fails
+- Console: `prompt:eval` (send a prompt to the configured model)
 
 ## Configuration
 
@@ -41,6 +39,3 @@ Tool declarations are written once, in the Gemini dialect (`parameters` with `OB
 
 Docs: https://semitexa.com/docs/llm/providers
 
-## Notes
-
-Skills are only useful once a provider is reachable. Execution policies ensure destructive operations require explicit confirmation.
