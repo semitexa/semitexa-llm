@@ -6,6 +6,7 @@ namespace Semitexa\Llm\Tests\Unit\Failover;
 
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
@@ -40,6 +41,18 @@ final class LlmFailureTest extends TestCase
         self::assertSame(LlmFailure::QuotaExhausted, LlmFailure::fromHttp(429, '', $day), 'a daily quota will not reset in a minute');
         self::assertSame(LlmFailure::ServerError, LlmFailure::fromHttp(500, '', '{"error":{"message":"billing backend unavailable"}}'));
         self::assertSame(LlmFailure::BadRequest, LlmFailure::fromHttp(400, '', '{"error":{"message":"Unknown field billing_address"}}'));
+    }
+
+    /** Told as "too many requests", the model was asked first with every call until the month was over. */
+    #[Test]
+    #[TestWith(['Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap.'])]
+    #[TestWith(['Monthly Spending Cap reached.'])]
+    #[TestWith(['Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing.'])]
+    public function a_429_that_only_money_ends_is_no_credit(string $said): void
+    {
+        $body = (string) json_encode(['error' => ['code' => 429, 'message' => $said, 'status' => 'RESOURCE_EXHAUSTED']]);
+
+        self::assertSame(LlmFailure::NoCredit, LlmFailure::fromHttp(429, '', $body));
     }
 
     #[Test]
