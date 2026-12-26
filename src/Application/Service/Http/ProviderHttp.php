@@ -105,8 +105,8 @@ final class ProviderHttp
         $text = str_replace($written, '[key]', $text);
 
         // Services name a key they refuse by its ends (sk-...wxyz, sk-ab****wxyz): these are a part of it all the same.
-        // Every second part is what stands for the rest of it, also as JSON writes that.
-        $parts = preg_split('/(\*{2,}|\.{3,}|[xX]{4,}|(?:•|…|\\\\u202[26])++|(?:ending in|ends with|last \d+)\W{1,3})/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        // Every second part is what stands for the rest of it, also as JSON writes that, or words that say so ("ending in ...wxyz").
+        $parts = preg_split('/(\*{2,}|\.{3,}|[xX]{4,}|(?:•|…|\\\\u202[26])++|(?:ending in|ends with|last \d+)(?:\\\\u202[26]|\W)++)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
         if ($parts === false) {
             return '[not repeated: it could not be searched for the key]';
         }

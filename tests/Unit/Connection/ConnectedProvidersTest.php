@@ -272,6 +272,7 @@ final class ConnectedProvidersTest extends TestCase
     #[TestWith(['Wait... or see m...n, ** and a...onnection', 'Wait... or see m...n, ** and a[key]'])]
     #[TestWith(['Ask for ma*on or ma..on: made...', 'Ask for ma*on or ma..on: [key]'])]
     #[TestWith(['No key made-u...tion; key ending in "tion", ends with tion, last 4: tion. It ends with a line', 'No key [key]; key [key]", [key], [key]. It ends with a line'])]
+    #[TestWith(['Key ending in ...tion, ends with: …tion, last 4 **** tion', 'Key [key], [key], [key]'])]
     #[TestWith(['It is not m...n', 'It is not m...n'])]
     public function a_provider_that_shows_the_ends_of_the_key_does_not_bring_them_into_the_error(string $said, string $expected): void
     {
@@ -285,12 +286,12 @@ final class ConnectedProvidersTest extends TestCase
 
     /** A key with a sign that JSON writes otherwise is looked for in both forms, whole ones first: "up-" begins this one too. */
     #[Test]
-    #[TestWith(['No such key: up/made/up-***. It expired.', 'No such key: [key]***. It expired.'])]
-    #[TestWith(['No such key: up\\/made\\/up-***. It expired.', 'No such key: [key]***. It expired.'])]
-    #[TestWith(['No such key: up/ma...e/up-, or up\\/ma...e\\/up-', 'No such key: [key], or [key]'])]
+    #[TestWith(['No such key: up-made/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up-made\\/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up-made/u...e/up-, or up-made\\/u...e\\/up-', 'No such key: [key], or [key]'])]
     public function a_key_is_found_as_it_is_and_as_json_writes_it(string $said, string $expected): void
     {
-        self::assertSame($expected, ProviderHttp::withoutKey($said, 'up/made/up-'));
+        self::assertSame($expected, ProviderHttp::withoutKey($said, 'up-made/up-'));
     }
 
     #[Test]
