@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace Semitexa\Llm\Tests\Unit\Failover;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
 use Semitexa\Llm\Application\Service\ScriptedProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmConnection;
+use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
@@ -201,6 +205,60 @@ final class FailoverProviderTest extends TestCase
         self::assertFalse($this->health->isBenched('anthropic:opus@'));
     }
 
+    /** @param list<?LlmFailure> $each what each model says of itself */
+    #[Test]
+    #[DataProvider('refusals')]
+    public function it_can_be_asked_while_one_of_its_models_can(array $each, ?LlmFailure $refusal): void
+    {
+        $chain = $this->chain(...array_map(static fn (?LlmFailure $why): RefusingProvider => new RefusingProvider($why), $each));
+
+        self::assertSame([$refusal, $refusal === null], [$chain->refusal(), $chain->healthCheck()]);
+    }
+
+    /** @return iterable<string, array{list<?LlmFailure>, ?LlmFailure}> */
+    public static function refusals(): iterable
+    {
+        yield 'all of them' => [[null, null], null];
+        yield 'the reserve' => [[LlmFailure::Unauthorized, null], null];
+        yield 'the first choice' => [[null, LlmFailure::Unauthorized], null];
+        yield 'none: the first choice says why' => [[LlmFailure::Unauthorized, LlmFailure::Timeout], LlmFailure::Unauthorized];
+    }
+
+    #[Test]
+    public function a_model_that_was_set_aside_is_asked_about_after_the_others(): void
+    {
+        [$first, $reserve] = [new RefusingProvider(LlmFailure::Timeout, 'slow'), new RefusingProvider(null, 'reserve')];
+        $chain = $this->chain($first, $reserve);
+        $this->health->bench(FailoverProvider::benchKey($first), 60);
+
+        self::assertSame([null, 0, 1], [$chain->refusal(), $first->asked, $reserve->asked]);
+
+        $both = $this->chain($first, new RefusingProvider(LlmFailure::Unauthorized, 'other'));
+        self::assertSame([LlmFailure::Timeout, 1], [$both->refusal(), $first->asked], 'whoever was asked first, the first choice says why');
+    }
+
+    /** Its time ends while the reserve lets a question about it wait. */
+    #[Test]
+    public function a_model_that_comes_back_while_another_is_asked_about_is_asked_about_as_well(): void
+    {
+        $back = new RefusingProvider(null, 'back');
+        $reserve = new RefusingProvider(LlmFailure::Timeout, 'slow', fn () => $this->health->reset(FailoverProvider::benchKey($back)));
+        $chain = $this->chain($back, $reserve);
+        $this->health->bench(FailoverProvider::benchKey($back), 60);
+
+        self::assertSame([null, 1, 1], [$chain->refusal(), $reserve->asked, $back->asked]);
+    }
+
+    #[Test]
+    public function a_model_that_only_says_whether_it_is_there_counts_as_not_reached(): void
+    {
+        $silent = $this->createStub(LlmProviderInterface::class);
+        $silent->method('healthCheck')->willReturn(false);
+
+        self::assertSame(LlmFailure::Network, $this->chain($silent)->refusal());
+        self::assertNull($this->chain($silent, new TextOnlyProvider())->refusal());
+    }
+
     #[Test]
     public function a_model_that_throws_does_not_keep_the_reserve_from_being_asked(): void
     {
@@ -218,6 +276,34 @@ final class FailoverProviderTest extends TestCase
     {
         return new LlmRequest('system', 'hello');
     }
+}
+
+/** A provider that says of itself why it cannot be asked. */
+final class RefusingProvider implements LlmProviderInterface, SupportsConnectionsInterface
+{
+    public int $asked = 0;
+
+    /** @param (\Closure(): void)|null $meanwhile what happens while it is asked */
+    public function __construct(private readonly ?LlmFailure $why, private readonly string $model = 'm', private readonly ?\Closure $meanwhile = null) {}
+
+    public static function type(): LlmProviderType { return new LlmProviderType('refusing', 'Refusing', '', 'm', false); }
+    public function withConnection(LlmConnection $connection): static { return $this; }
+    public function connectionMark(): string { return ''; }
+    public function refusal(?string $model = null): ?LlmFailure
+    {
+        $this->asked++;
+        if ($this->meanwhile !== null) {
+            ($this->meanwhile)();
+        }
+
+        return $this->why;
+    }
+
+    public function name(): string { return 'refusing'; }
+    public function baseUrl(): string { return ''; }
+    public function model(): string { return $this->model; }
+    public function healthCheck(): bool { return $this->why === null; }
+    public function complete(LlmRequest $request): LlmResponse { return new LlmResponse('ok', true); }
 }
 
 /** A provider without native tools, such as Ollama. */

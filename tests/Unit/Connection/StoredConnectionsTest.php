@@ -18,10 +18,12 @@ use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
+use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Application\Service\ScriptedProvider;
 use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
@@ -33,7 +35,7 @@ use Semitexa\Llm\Domain\Model\LlmRequest;
 /** Whose key answers: the site's own connection, else the platform's, else .env's. */
 final class StoredConnectionsTest extends TestCase
 {
-    private const ENV = ['LLM_BACKEND', 'LLM_DECIDER_MODEL', 'LLM_DECIDER_MODEL_ANTHROPIC', 'LLM_DECIDER_MODEL_GEMINI', 'LLM_FALLBACK', 'LLM_ROUTE_CHAT'];
+    private const ENV = ['LLM_BACKEND', 'LLM_DECIDER_MODEL', 'LLM_DECIDER_MODEL_ANTHROPIC', 'LLM_DECIDER_MODEL_GEMINI', 'LLM_FALLBACK', 'LLM_ROUTE_CHAT', 'LLM_ROUTE_SEO'];
 
     /** @var array<string, string|false> */
     private array $savedEnv = [];
@@ -216,6 +218,125 @@ final class StoredConnectionsTest extends TestCase
         self::assertSame('small', $this->resolver($this->gemini('c1', ['large', 'small']))->deciderProvider()->model());
     }
 
+    /** One connection, one key, and for a task a model of its own: a cheap one for one, a strong one for another. */
+    #[Test]
+    #[TestWith([null])]
+    #[TestWith(['site'])]
+    public function a_route_with_a_model_of_its_own_is_served_by_it_and_the_rest_by_the_first(?string $owner): void
+    {
+        $resolver = $this->resolver($this->gemini('c1', ['large', 'small'], $owner, routes: ['chat' => 'small']));
+
+        self::assertSame(['small', 'large', 'large'], [$resolver->route('chat')->model(), $resolver->route('seo')->model(), $resolver->provider()->model()]);
+        self::assertSame(self::said($resolver->provider()), self::said($resolver->route('chat')), 'through the same connection, with its key');
+        // A turn reads the route once and builds what it asks from that.
+        self::assertSame([['gemini:small'], ['gemini']], [$resolver->routeSpecs('chat'), $resolver->routeSpecs('seo')]);
+        self::assertSame(['small', 'large'], [$resolver->fromMembers($resolver->routeSpecs('chat'))->model(), $resolver->fromMembers($resolver->routeSpecs('seo'))->model()]);
+        self::assertSame(['small', 'large'], [$resolver->deciderRoute('chat')->model(), $resolver->deciderRoute('seo')->model()]);
+        self::assertSame([true, true], [$resolver->routeSupportsTools('chat'), $resolver->routeSupportsTools('seo')]);
+
+        putenv('LLM_DECIDER_MODEL_GEMINI=large');
+        self::assertSame('large', $resolver->deciderRoute('chat')->model(), 'a decider named by the settings goes before it, as before a model a route names');
+    }
+
+    /** It was chosen while the application runs, so it goes before the .env; what .env says of the other routes still counts. */
+    #[Test]
+    public function a_model_chosen_for_a_route_goes_before_the_settings_and_keeps_their_reserves(): void
+    {
+        putenv('LLM_FALLBACK=anthropic');
+        putenv('LLM_ROUTE_CHAT=local');
+        putenv('LLM_ROUTE_SEO=local');
+        $resolver = $this->resolver($this->gemini('c1', ['large', 'small'], routes: ['chat' => 'small']));
+
+        self::assertSame([['gemini:small', 'anthropic'], ['local']], [$resolver->routeSpecs('chat'), $resolver->routeSpecs('seo')]);
+        self::assertSame([['gemini c1/', 'anthropic'], 'small', 'ollama'], [self::members($resolver->route('chat')), $resolver->route('chat')->model(), self::said($resolver->route('seo'))]);
+    }
+
+    /** The one place where an application itself decides comes first, as before every setting. */
+    #[Test]
+    public function the_application_s_own_word_on_a_route_goes_before_the_chosen_model(): void
+    {
+        $resolver = $this->resolver($this->gemini('c1', ['large', 'small'], routes: ['chat' => 'small', 'seo' => 'small']));
+        self::set($resolver, 'routeOverride', new class implements LlmRouteOverrideInterface {
+            public function members(string $route): ?array
+            {
+                return $route === 'chat' ? ['anthropic'] : null;
+            }
+        });
+
+        self::assertSame(['anthropic', 'gemini c1/', 'small'], [self::said($resolver->route('chat')), self::said($resolver->route('seo')), $resolver->route('seo')->model()]);
+    }
+
+    /** What the platform's .env and code say of a route may name a model the site has too: it is not theirs to say. */
+    #[Test]
+    public function the_platform_s_settings_choose_no_model_for_a_site_s_own_connection(): void
+    {
+        putenv('LLM_ROUTE_CHAT=gemini:small');
+        $resolver = $this->resolver($this->gemini('own', ['large', 'small'], 'site'));
+        self::set($resolver, 'routeOverride', new class implements LlmRouteOverrideInterface {
+            public function members(string $route): ?array
+            {
+                return $route === 'seo' ? ['gemini:small'] : null;
+            }
+        });
+
+        self::assertSame([['gemini'], ['gemini']], [$resolver->routeSpecs('chat'), $resolver->routeSpecs('seo')]);
+        self::assertSame(['large', 'large', 'large'], [$resolver->route('chat')->model(), $resolver->route('seo')->model(), $resolver->deciderRoute('chat')->model()]);
+        self::assertSame('large', $resolver->fromMembers(['anthropic:small', 'gemini:small'])->model(), 'made for another provider, whose model may bear the same name');
+        self::assertSame('large', $resolver->fromMembers(['gemini:gone'])->model(), 'one it does not have');
+    }
+
+    /** Its provider was in a package that is gone: there is nobody to ask, and no member to name. */
+    #[Test]
+    public function a_connection_of_a_kind_nobody_has_gives_a_route_no_member(): void
+    {
+        $resolver = $this->resolver(new LlmConnection('c1', 'gone', 'Theirs', ['large', 'small'], routes: ['chat' => 'small']));
+
+        self::assertSame([[], []], [$resolver->routeSpecs('chat'), $resolver->routeSpecs('seo')]);
+        self::assertSame(LlmFailure::Unconfigured, $resolver->route('chat')->complete(new LlmRequest('', 'hi'))->failure);
+        $this->http->assertSentCount(0);
+    }
+
+    #[Test]
+    public function an_ollama_server_behind_a_connection_is_asked_for_each_of_its_models(): void
+    {
+        $resolver = $this->resolver(new LlmConnection('c1', 'remote_ollama', 'Ours', ['large:8b', 'small:1b'], 'https://c1.test', routes: ['chat' => 'small:1b']));
+        $this->http->when('POST', '#^https://c1\.test/#', HttpResponse::make(200, '{"message":{"content":"hi"},"done":true}'));
+
+        foreach (['chat', 'seo'] as $route) {
+            $resolver->route($route)->complete(new LlmRequest('', 'hi'));
+        }
+
+        self::assertSame(['small:1b', 'large:8b'], array_map(static fn (HttpRequest $r): mixed => is_array($body = json_decode((string) $r->body, true)) ? $body['model'] ?? null : null, $this->http->recorded()));
+
+        $provider = (new RemoteOllamaProvider())->withConnection(new LlmConnection('c1', 'remote_ollama', 'Ours', ['large:8b', 'small:1b'], 'https://c1.test'));
+        self::assertSame(['small:1b', 'large:8b', 'large:8b'], [$provider->withModel('small:1b')->model(), $provider->withModel('gone')->model(), $provider->model()], 'on a clone, and only on a model it has');
+
+        // Without a connection it stays on its setting's model, whatever a decider of another provider's days is called.
+        putenv('LLM_BACKEND=remote_ollama');
+        putenv('LLM_DECIDER_MODEL=gemini-small');
+        self::assertSame('model-of-settings', $this->resolver()->deciderProvider()->model());
+    }
+
+    /** A service that asks for no key would answer all the same, and nobody would learn that the one given for it is not used. */
+    #[Test]
+    public function a_connection_whose_key_cannot_be_used_asks_nobody(): void
+    {
+        $connection = new LlmConnection('c1', 'openai_compatible', 'Ours', ['one'], 'https://c1.test', keyIsUnusable: true);
+        $resolver = $this->resolver($connection);
+        $service = new OpenAiCompatibleProvider();
+        foreach (['http' => $this->http, 'timeout' => 9, 'maxRetries' => 0, 'connectTimeout' => 2] as $property => $value) {
+            self::set($service, $property, $value);
+        }
+        self::set($resolver, 'providers', LlmProviderRegistry::of(['openai_compatible' => $service]));
+
+        foreach ([$resolver->provider(), $resolver->provider('openai_compatible'), $resolver->route('chat'), $resolver->deciderRoute('chat')] as $provider) {
+            $reply = $provider->complete(new LlmRequest('', 'hi'));
+            self::assertSame([false, false, 'The connection "Ours" has a key that cannot be used.', LlmFailure::Unconfigured], [$provider->healthCheck(), $reply->success, $reply->error, $reply->failure]);
+        }
+        self::assertEquals(new LlmConnectionRefusal('one', LlmFailure::Unconfigured), $resolver->check($connection));
+        $this->http->assertSentCount(0);
+    }
+
     /** Whose key would answer nobody can say then, so none does. */
     #[Test]
     public function connections_that_cannot_be_read_are_no_empty_list(): void
@@ -337,10 +458,13 @@ final class StoredConnectionsTest extends TestCase
         }
     }
 
-    /** @param non-empty-list<string> $models */
-    private function gemini(string $id, array $models = ['model-of-c1'], ?string $owner = null, string $key = 'made-up-key'): LlmConnection
+    /**
+     * @param non-empty-list<string> $models
+     * @param array<string, string> $routes
+     */
+    private function gemini(string $id, array $models = ['model-of-c1'], ?string $owner = null, string $key = 'made-up-key', array $routes = []): LlmConnection
     {
-        return new LlmConnection($id, 'gemini', 'Main', $models, 'https://' . $id . '.test', $key, $owner);
+        return new LlmConnection($id, 'gemini', 'Main', $models, 'https://' . $id . '.test', $key, $owner, routes: $routes);
     }
 
     private function claude(string $id, ?string $owner = null): LlmConnection

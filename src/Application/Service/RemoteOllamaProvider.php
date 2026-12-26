@@ -74,6 +74,21 @@ final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnec
         return $c;
     }
 
+    /**
+     * Another model of its connection. Without a connection it stays on the setting's own, as it always has: an
+     * LLM_DECIDER_MODEL left over from another provider would be asked of a server that has no such model.
+     */
+    public function withModel(string $model): self
+    {
+        if ($this->connection === null || !$this->mayAsk($model)) {
+            return $this;
+        }
+        $c = clone $this;
+        $c->model = $model;
+
+        return $c;
+    }
+
     public function name(): string
     {
         return 'remote_ollama';

@@ -133,19 +133,19 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
 
     /**
      * What is free says little here: some services list their models to
-     * anybody, whatever the key, some have no address to ask about one, and a
-     * key may be good for answers alone. So it is a refusal when nothing is
-     * set, nobody answers or the service is in trouble (501 is not: it has no
-     * such address); trial() says the rest.
+     * anybody, whatever the key, some have no address to ask about one, or
+     * fail there alone, and a key may be good for answers alone. So it is a
+     * refusal when nothing is set or nobody answers. trial() says the rest,
+     * and each question by its own answer: a service that is in trouble
+     * everywhere fails there too.
      */
     public function refusal(?string $model = null): ?LlmFailure
     {
         if ($this->missing() !== '') {
             return LlmFailure::Unconfigured;
         }
-        $answer = ProviderHttp::get($this->http(), $this->url('/models/' . rawurlencode($model ?? $this->model)), $this->headers(), timeout: 5, connectTimeout: $this->connectTimeout);
 
-        return $answer['status'] >= 500 && $answer['status'] !== 501 ? LlmFailure::ServerError : $answer['failure'];
+        return ProviderHttp::get($this->http(), $this->url('/models/' . rawurlencode($model ?? $this->model)), $this->headers(), timeout: 5, connectTimeout: $this->connectTimeout)['failure'];
     }
 
     public function trial(string $model): ?LlmFailure

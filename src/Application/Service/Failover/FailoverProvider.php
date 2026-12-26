@@ -130,13 +130,32 @@ final class FailoverProvider implements LlmProviderInterface
 
     public function healthCheck(): bool
     {
-        foreach ($this->providers as $provider) {
-            if ($provider->healthCheck()) {
-                return true;
+        return $this->refusal() === null;
+    }
+
+    /**
+     * Why none of the models here can be asked, as the first choice has it;
+     * null when one can. A model that is set aside is asked after the others:
+     * it may be one that lets every question about it wait for a timeout.
+     */
+    public function refusal(): ?LlmFailure
+    {
+        // Told apart once: a question takes seconds, and one that comes back meanwhile would be asked in neither half.
+        $setAside = array_filter($this->providers, fn (LlmProviderInterface $p): bool => $this->health->isBenched(self::benchKey($p)));
+        $refusals = [];
+        foreach (array_diff_key($this->providers, $setAside) + $setAside as $i => $provider) {
+            $refusals[$i] = match (true) {
+                $provider instanceof SupportsConnectionsInterface => $provider->refusal(),
+                $provider->healthCheck() => null,
+                default => LlmFailure::Network,
+            };
+            if ($refusals[$i] === null) {
+                return null;
             }
         }
+        ksort($refusals);
 
-        return false;
+        return array_values($refusals)[0] ?? null;
     }
 
     public function complete(LlmRequest $request): LlmResponse
