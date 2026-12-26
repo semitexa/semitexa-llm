@@ -22,6 +22,9 @@ final class DeclaredProviders extends ClassDiscovery implements ContainerInterfa
     /** Why they cannot be looked for now; null = they can. */
     public ?string $fails = null;
 
+    /** @var array<string, string> class that does not load => the file it is in */
+    public array $dropped = [];
+
     /**
      * @param array<string, ?object> $built class => what the container has for it; null = it cannot be built
      * @param bool $inContainer false: as `system:doctor` makes it, which gives it neither a container nor a logger
@@ -40,6 +43,19 @@ final class DeclaredProviders extends ClassDiscovery implements ContainerInterfa
         $this->looked++;
 
         return $this->fails === null ? array_keys($this->built) : throw new \RuntimeException($this->fails);
+    }
+
+    public function unloadableClasses(): array
+    {
+        return array_map(static fn (string $file): string => 'Class "Gone" not found', $this->dropped);
+    }
+
+    public function getClassMap(): array
+    {
+        /** @var array<class-string, string> $files */
+        $files = $this->dropped;
+
+        return $files;
     }
 
     public function get(string $id): object

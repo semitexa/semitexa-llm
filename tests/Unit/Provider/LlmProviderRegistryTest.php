@@ -143,6 +143,31 @@ final class LlmProviderRegistryTest extends TestCase
     }
 
     /** The longest name, and one of a single letter. */
+    /** Such a class is in no list of the declared ones: not said here, it would just not be there. */
+    #[Test]
+    public function a_declared_class_that_does_not_load_is_said(): void
+    {
+        $file = static function (string $source): string {
+            $path = (string) tempnam(sys_get_temp_dir(), 'provider');
+            file_put_contents($path, $source);
+
+            return $path;
+        };
+        $files = ['App\\Broken' => $file("<?php #[AsLlmProvider('broken')] final class Broken extends Gone {}"), 'App\\Other' => $file('<?php final class Other extends Gone {}')];
+        $declared = new DeclaredProviders([AcmeProvider::class => new AcmeProvider()]);
+        $declared->dropped = $files + ['App\\Removed' => '/no/such/file.php'];
+
+        try {
+            self::assertSame(
+                ['App\\Broken cannot be a model provider: Class "Gone" not found', 'App\\Removed cannot be a model provider: Class "Gone" not found'],
+                $declared->registry->faults(),
+            );
+            self::assertSame(['acme'], $declared->registry->names());
+        } finally {
+            array_map(unlink(...), $files);
+        }
+    }
+
     #[Test]
     public function a_name_may_be_as_long_as_what_keeps_it(): void
     {

@@ -37,6 +37,9 @@ final class AddedProviderTest extends TestCase
     /** @var array<string, string|false> */
     private array $savedEnv = [];
 
+    /** @var array<string, true> */
+    private array $savedWarned = [];
+
     private FakeHttpClient $http;
 
     private CollectedLog $log;
@@ -49,7 +52,11 @@ final class AddedProviderTest extends TestCase
         }
         $this->http = new FakeHttpClient();
         $this->log = new CollectedLog();
-        (new \ReflectionProperty(LlmProviderResolver::class, 'warnedUnknown'))->setValue(null, []);
+        $warned = new \ReflectionProperty(LlmProviderResolver::class, 'warnedUnknown');
+        /** @var array<string, true> $saved */
+        $saved = $warned->getValue();
+        $this->savedWarned = $saved;
+        $warned->setValue(null, []);
     }
 
     protected function tearDown(): void
@@ -57,6 +64,7 @@ final class AddedProviderTest extends TestCase
         foreach ($this->savedEnv as $key => $value) {
             putenv($value === false ? $key : $key . '=' . $value);
         }
+        (new \ReflectionProperty(LlmProviderResolver::class, 'warnedUnknown'))->setValue(null, $this->savedWarned);
     }
 
     /** @param array<string, string> $settings */

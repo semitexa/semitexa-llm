@@ -161,7 +161,9 @@ final class LlmProviderRegistry
     private function read(): array
     {
         try {
-            $declared = (isset($this->discovery) ? $this->discovery : new ClassDiscovery())->findClassesWithAttribute(AsLlmProvider::class);
+            $discovery = isset($this->discovery) ? $this->discovery : new ClassDiscovery();
+            $declared = $discovery->findClassesWithAttribute(AsLlmProvider::class);
+            $dropped = self::dropped($discovery);
         } catch (\Throwable $e) {
             // Not "there are none", and not for good: the next question looks again. A worker told to leave stops half way.
             $this->unread = 'The model providers could not be looked for: ' . $e->getMessage();
@@ -176,6 +178,9 @@ final class LlmProviderRegistry
             } catch (\Throwable $e) {
                 $faults[] = $class . ' cannot be a model provider: ' . $e->getMessage();
             }
+        }
+        foreach ($dropped as $class => $why) {
+            $faults[] = $class . ' cannot be a model provider: ' . $why;
         }
         foreach ($claims as $name => $claimants) {
             $name = (string) $name;
@@ -203,6 +208,25 @@ final class LlmProviderRegistry
         [$this->broken, $this->faults, $this->unread, $this->classes] = [$broken, $faults, null, $classes];
 
         return $classes;
+    }
+
+    /**
+     * The providers that are missing from the list because their class does not load. Any other class that does
+     * not is no matter of the providers: a package may hold one for another package the project does not have.
+     *
+     * @return array<string, string> class => why it was not loaded
+     */
+    private static function dropped(ClassDiscovery $discovery): array
+    {
+        $unloadable = $discovery->unloadableClasses();
+        $files = $unloadable === [] ? [] : $discovery->getClassMap();
+
+        return array_filter($unloadable, static function (string $class) use ($files): bool {
+            $file = $files[$class] ?? '';
+            $source = is_file($file) ? file_get_contents($file) : false;
+
+            return $source === false || str_contains($source, 'AsLlmProvider');
+        }, ARRAY_FILTER_USE_KEY);
     }
 
     private static function nameOf(string $class): string
