@@ -349,6 +349,9 @@ final class LlmProviderResolver
         if ($connection->provider === ConnectionsInUse::UNREADABLE) {
             return new UnavailableProvider('The connections to model providers cannot be read.');
         }
+        if ($connection->keyIsUnusable) {
+            return new UnavailableProvider('The connection "' . $connection->name . '" has a key that cannot be used.', $connection->provider);
+        }
         $provider = $this->registry()->get($connection->provider);
 
         return $provider instanceof SupportsConnectionsInterface ? $provider->withConnection($connection) : new UnavailableProvider(

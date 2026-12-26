@@ -18,6 +18,7 @@ use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
+use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Application\Service\ScriptedProvider;
 use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
@@ -314,6 +315,26 @@ final class StoredConnectionsTest extends TestCase
         putenv('LLM_BACKEND=remote_ollama');
         putenv('LLM_DECIDER_MODEL=gemini-small');
         self::assertSame('model-of-settings', $this->resolver()->deciderProvider()->model());
+    }
+
+    /** A service that asks for no key would answer all the same, and nobody would learn that the one given for it is not used. */
+    #[Test]
+    public function a_connection_whose_key_cannot_be_used_asks_nobody(): void
+    {
+        $connection = new LlmConnection('c1', 'openai_compatible', 'Ours', ['one'], 'https://c1.test', keyIsUnusable: true);
+        $resolver = $this->resolver($connection);
+        $service = new OpenAiCompatibleProvider();
+        foreach (['http' => $this->http, 'timeout' => 9, 'maxRetries' => 0, 'connectTimeout' => 2] as $property => $value) {
+            self::set($service, $property, $value);
+        }
+        self::set($resolver, 'providers', LlmProviderRegistry::of(['openai_compatible' => $service]));
+
+        foreach ([$resolver->provider(), $resolver->provider('openai_compatible'), $resolver->route('chat'), $resolver->deciderRoute('chat')] as $provider) {
+            $reply = $provider->complete(new LlmRequest('', 'hi'));
+            self::assertSame([false, false, 'The connection "Ours" has a key that cannot be used.', LlmFailure::Unconfigured], [$provider->healthCheck(), $reply->success, $reply->error, $reply->failure]);
+        }
+        self::assertEquals(new LlmConnectionRefusal('one', LlmFailure::Unconfigured), $resolver->check($connection));
+        $this->http->assertSentCount(0);
     }
 
     /** Whose key would answer nobody can say then, so none does. */
