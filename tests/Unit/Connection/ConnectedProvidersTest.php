@@ -16,6 +16,7 @@ use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
@@ -259,6 +260,39 @@ final class ConnectedProvidersTest extends TestCase
                 self::assertSame($expected, $reply->error);
             }
         }
+    }
+
+    /** Services show the ends of a key they refuse. The other words stay: they say what is wrong with it. */
+    #[Test]
+    #[TestWith(['Incorrect API key provided: made-up-****************tion. It expired.', 'Incorrect API key provided: [key]. It expired.'])]
+    #[TestWith(['Received API Key = ma...tion, Key Hash = 0', 'Received API Key = [key], Key Hash = 0'])]
+    #[TestWith(['Your api key: ****tion is invalid', 'Your api key: [key] is invalid'])]
+    #[TestWith(['made-up…: no such key; "•••on" neither', '[key]: no such key; "[key]" neither'])]
+    #[TestWith(['The keys XXXXXXXXXXXXtion and made-up-key-xxxx differ', 'The keys [key] and [key] differ'])]
+    #[TestWith(['Wait... or see m...n, ** and a...onnection', 'Wait... or see m...n, ** and a[key]'])]
+    #[TestWith(['Ask for ma*on or ma..on: made...', 'Ask for ma*on or ma..on: [key]'])]
+    #[TestWith(['No key made-u...tion; key ending in "tion", ends with tion, last 4: tion. It ends with a line', 'No key [key]; key [key]", [key], [key]. It ends with a line'])]
+    #[TestWith(['It is not m...n', 'It is not m...n'])]
+    public function a_provider_that_shows_the_ends_of_the_key_does_not_bring_them_into_the_error(string $said, string $expected): void
+    {
+        $body = static fn (string $message): string => (string) json_encode(['error' => ['type' => 'authentication_error', 'message' => $message]]);
+        foreach ([GeminiProvider::class => $body($expected), AnthropicProvider::class => 'authentication_error: ' . $expected] as $class => $error) {
+            $reply = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(401, $body($said))))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
+
+            self::assertSame(['HTTP 401: ' . $error, LlmFailure::Unauthorized], [$reply->error, $reply->failure]);
+        }
+    }
+
+    /** An answer can be a whole page: a worker that looks for the key in it serves nobody meanwhile. */
+    #[Test]
+    public function a_long_page_is_searched_for_the_ends_of_the_key_in_no_time(): void
+    {
+        $page = str_repeat('const all = [...first, ...second]; /** all of it **/ ', 20_000) . str_repeat('sk ', 600_000);
+        $began = hrtime(true);
+
+        // Some fifty times what it takes. Trying each length of the key at each such place took minutes.
+        self::assertSame($page . '[key]', ProviderHttp::withoutKey($page . 'sk-...wxyz', 'sk-' . str_repeat('aB3', 330) . 'wxyz'));
+        self::assertLessThan(5.0, (hrtime(true) - $began) / 1e9);
     }
 
     /** Nor are an error's own words, which are quoted apart from the rest. */

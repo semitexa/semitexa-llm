@@ -49,7 +49,7 @@ A site with a connection of its own is served by it alone, on every route and fo
 
 - `$resolver->check($connection)` asks the provider about the key and each of the models before a connection is kept: null, or an `LlmConnectionRefusal` with the kind of refusal. One free request for a model. It cannot tell what is left on the account.
 - `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`.
-- The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any answer that quotes it.
+- The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any failure that quotes it, also where a service shows only its ends (`sk-...wxyz`).
 - What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
 
 Docs: https://semitexa.com/docs/llm/providers
