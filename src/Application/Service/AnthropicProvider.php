@@ -9,11 +9,14 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
+use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
@@ -51,8 +54,10 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * `LlmResponse::$cachedTokens` to see whether it pays off.
  */
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Anthropic)]
-final class AnthropicProvider implements LlmProviderInterface, SupportsToolCallingInterface
+final class AnthropicProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
+    use UsesConnection;
+
     private const API_VERSION = '2023-06-01';
 
     /** Stands in for the opening user turn when a history starts with the assistant. */
@@ -98,6 +103,11 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsToolCalli
      */
     #[Config(env: 'ANTHROPIC_EFFORT', default: '')]
     protected string $effort;
+
+    public static function type(): LlmProviderType
+    {
+        return new LlmProviderType('anthropic', 'Anthropic Claude', 'https://api.anthropic.com/v1', 'claude-opus-5-5', needsKey: true);
+    }
 
     /**
      * Gives up after the first failure: a model with a reserve behind it hands
@@ -155,7 +165,7 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsToolCalli
     public function withModel(string $model): self
     {
         $model = trim($model);
-        if ($model === '' || $model === $this->model) {
+        if ($model === '' || $model === $this->model || !$this->mayAsk($model)) {
             return $this;
         }
         $c = clone $this;
@@ -164,29 +174,27 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsToolCalli
         return $c;
     }
 
-    public function healthCheck(): bool
+    public function refusal(?string $model = null): ?LlmFailure
     {
-        if ($this->apiKey === '') {
-            return false;
+        if ($this->key() === '') {
+            return LlmFailure::Unconfigured;
         }
 
-        $answer = ProviderHttp::get($this->http(), $this->baseUrl . '/models/' . rawurlencode($this->model), $this->headers(), timeout: 5, connectTimeout: 3);
-        if ($answer['status'] !== 200) {
-            return false;
-        }
-
-        $decoded = json_decode($answer['body'], true);
-
-        return is_array($decoded) && isset($decoded['id']);
+        return ProviderHttp::probe($this->http(), $this->baseUrl . '/models/' . rawurlencode($model ?? $this->model), $this->headers(), 'id')['failure'];
     }
 
     public function complete(LlmRequest $request): LlmResponse
     {
-        if ($this->apiKey === '') {
+        return ProviderHttp::errorWithoutKey($this->answer($request), $this->key());
+    }
+
+    private function answer(LlmRequest $request): LlmResponse
+    {
+        if ($this->key() === '') {
             return new LlmResponse(
                 content: '',
                 success: false,
-                error: 'ANTHROPIC_API_KEY is not configured',
+                error: $this->keyIsMissing('ANTHROPIC_API_KEY'),
                 failure: LlmFailure::Unconfigured,
                 latencyMs: 0,
             );
@@ -224,11 +232,16 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsToolCalli
         return $this->decodeResponse($response, $latencyMs);
     }
 
+    private function key(): string
+    {
+        return $this->connection !== null ? $this->connection->key() : $this->apiKey;
+    }
+
     /** @return array<string, string> */
     private function headers(): array
     {
         return [
-            'x-api-key' => $this->apiKey,
+            'x-api-key' => $this->key(),
             'anthropic-version' => self::API_VERSION,
         ];
     }
@@ -473,6 +486,6 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsToolCalli
             return ": {$type}: {$message}";
         }
 
-        return ': ' . substr($response, 0, 300);
+        return ': ' . substr(ProviderHttp::withoutKey($response, $this->key()), 0, 300);
     }
 }

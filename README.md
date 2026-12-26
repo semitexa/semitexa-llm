@@ -37,5 +37,20 @@ Tool declarations are written once, in the Gemini dialect (`parameters` with `OB
 
 `LLM_PROVIDER=ollama` is not read by this package: it tells `bin/semitexa server:start` to add the `docker-compose.ollama.yml` overlay, which runs an Ollama container in the project stack and points `LLM_BASE_URL` at it (`http://ollama:11434`).
 
+## Stored connections
+
+A key does not have to stand in `.env`. A package that keeps connections somewhere else (a kind of provider, its address, its models, a key, and whose it is) binds `LlmConnectionSourceInterface`, and `LlmProviderResolver` asks it at each use, so a changed key serves the next call in every worker:
+
+1. the site's own connection, when it has one;
+2. else the platform's;
+3. else `.env`, as above.
+
+A site with a connection of its own is served by it alone, on every route and for every backend asked for by name. When its key is refused, the caller gets that error: nothing moves to the platform's key by itself. `LLM_ROUTE_*` and `LLM_FALLBACK` count for the platform's connection as they do for `.env`.
+
+- `$resolver->check($connection)` asks the provider about the key and each of the models before a connection is kept: null, or an `LlmConnectionRefusal` with the kind of refusal. One free request for a model. It cannot tell what is left on the account.
+- `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`.
+- The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any answer that quotes it.
+- What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
+
 Docs: https://semitexa.com/docs/llm/providers
 

@@ -10,11 +10,14 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
+use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
@@ -56,8 +59,10 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  *   gracefully to the uncached path.
  */
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Gemini)]
-final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingInterface
+final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
+    use UsesConnection;
+
     #[Config(env: 'GEMINI_API_KEY', default: '')]
     protected string $apiKey;
 
@@ -143,6 +148,11 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
     /** Reuse a cache only while it has at least this long left to live. */
     private const CACHE_EXPIRY_MARGIN_S = 30;
 
+    public static function type(): LlmProviderType
+    {
+        return new LlmProviderType('gemini', 'Google Gemini', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash', needsKey: true);
+    }
+
     /**
      * Gives up after the first failure: a model with a reserve behind it hands
      * over at once instead of retrying (FailoverProvider, LlmProviderResolver::route()).
@@ -198,7 +208,7 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
     public function withModel(string $model): self
     {
         $model = trim($model);
-        if ($model === '' || $model === $this->model) {
+        if ($model === '' || $model === $this->model || !$this->mayAsk($model)) {
             return $this;
         }
         $c = clone $this;
@@ -207,29 +217,27 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
         return $c;
     }
 
-    public function healthCheck(): bool
+    public function refusal(?string $model = null): ?LlmFailure
     {
-        if ($this->apiKey === '') {
-            return false;
+        if ($this->key() === '') {
+            return LlmFailure::Unconfigured;
         }
 
-        $answer = ProviderHttp::get($this->http(), $this->baseUrl . '/models/' . rawurlencode($this->model), $this->headers(), timeout: 5, connectTimeout: 3);
-        if ($answer['status'] !== 200) {
-            return false;
-        }
-
-        $decoded = json_decode($answer['body'], true);
-
-        return is_array($decoded) && isset($decoded['name']);
+        return ProviderHttp::probe($this->http(), $this->baseUrl . '/models/' . rawurlencode($model ?? $this->model), $this->headers(), 'name')['failure'];
     }
 
     public function complete(LlmRequest $request): LlmResponse
     {
-        if ($this->apiKey === '') {
+        return ProviderHttp::errorWithoutKey($this->answer($request), $this->key());
+    }
+
+    private function answer(LlmRequest $request): LlmResponse
+    {
+        if ($this->key() === '') {
             return new LlmResponse(
                 content: '',
                 success: false,
-                error: 'GEMINI_API_KEY is not configured',
+                error: $this->keyIsMissing('GEMINI_API_KEY'),
                 failure: LlmFailure::Unconfigured,
                 latencyMs: 0,
             );
@@ -281,7 +289,7 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
         $response = $answer['body'];
 
         if ($answer['status'] !== 200) {
-            $detail = $response !== '' ? ': ' . substr($response, 0, 300) : '';
+            $detail = $response !== '' ? ': ' . substr(ProviderHttp::withoutKey($response, $this->key()), 0, 300) : '';
 
             return new LlmResponse(
                 content: '',
@@ -426,12 +434,12 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
         return strlen($request->systemPrompt) + strlen($toolsJson);
     }
 
-    /** Identity of the cacheable prefix: same model + system + tools ⇒ same cache. */
+    /** Identity of the cacheable prefix: same model + system + tools ⇒ same cache, within one connection: a cache belongs to the account whose key made it. */
     private function prefixFingerprint(LlmRequest $request): string
     {
         $toolsJson = $request->tools !== [] ? (string) json_encode($request->tools, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) : '';
 
-        return sha1($this->model . '|' . $this->contextCacheTtl . '|' . $request->systemPrompt . '|' . $toolsJson);
+        return sha1(($this->connection === null ? '' : $this->connectionMark() . '|') . $this->model . '|' . $this->contextCacheTtl . '|' . $request->systemPrompt . '|' . $toolsJson);
     }
 
     /**
@@ -485,7 +493,8 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
         $decoded = $answer['status'] === 200 ? json_decode($answer['body'], true) : null;
         $name = is_array($decoded) && isset($decoded['name']) && is_string($decoded['name']) ? $decoded['name'] : null;
 
-        if ($name === null) {
+        // Kept where every worker reads it, and long after the connection has another key: not with the key in it.
+        if ($name === null || ProviderHttp::withoutKey($name, $this->key()) !== $name) {
             self::$cacheRefusals[$fingerprint] = $now + self::CACHE_REFUSAL_BACKOFF_S;
 
             return null;
@@ -532,10 +541,15 @@ final class GeminiProvider implements LlmProviderInterface, SupportsToolCallingI
         }
     }
 
+    private function key(): string
+    {
+        return $this->connection !== null ? $this->connection->key() : $this->apiKey;
+    }
+
     /** @return array<string, string> */
     private function headers(): array
     {
-        return ['x-goog-api-key' => $this->apiKey];
+        return ['x-goog-api-key' => $this->key()];
     }
 
     private function http(): HttpClientInterface
