@@ -478,9 +478,9 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
         $type = $error['type'] ?? null;
         $message = $error['message'] ?? null;
         if (is_string($type) && is_string($message)) {
-            return ": {$type}: {$message}";
+            return ': ' . ProviderHttp::withoutKey("{$type}: {$message}", $this->key());
         }
 
-        return ': ' . substr($response, 0, 300);
+        return ': ' . substr(ProviderHttp::withoutKey($response, $this->key()), 0, 300);
     }
 }

@@ -16,7 +16,6 @@ use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
-use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
@@ -232,6 +231,7 @@ final class ConnectedProvidersTest extends TestCase
     #[TestWith([400, 'made/up/key', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
     #[TestWith([400, 'short', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
     #[TestWith([400, 'ends-in-"', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
+    #[TestWith([400, 'ends-in-\\', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
     public function a_provider_that_quotes_the_key_does_not_bring_it_into_the_error(int $status, #[\SensitiveParameter] string $key, string $expected): void
     {
         foreach ([GeminiProvider::class, AnthropicProvider::class] as $class) {
@@ -244,28 +244,81 @@ final class ConnectedProvidersTest extends TestCase
         }
     }
 
-    /** Nor what comes back under a success: a server at a wrong address may show the whole request it got. */
+    /** Nor are an error's own words, which are quoted apart from the rest. */
     #[Test]
-    public function an_answer_of_whatever_kind_is_without_the_key(): void
+    public function the_words_of_an_error_are_without_the_key(): void
     {
-        $http = (new FakeHttpClient())->queue(HttpResponse::make(200, 'x-api-key: ' . self::KEY . ', content-type: application/json'), HttpResponse::make(200, 'You sent: Bearer ' . self::KEY));
+        $refusal = HttpResponse::make(400, '{"error":{"type":"authentication_error","message":"invalid x-api-key: ' . self::KEY . '"}}');
+        $reply = $this->provider(AnthropicProvider::class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection(AnthropicProvider::class))->complete(new LlmRequest('', 'hi'));
 
-        $post = ProviderHttp::post($http, 'https://models.test', ['x-api-key' => self::KEY], '{}', 9, 2, 0);
-        $get = ProviderHttp::get($http, 'https://models.test', ['Authorization' => 'Bearer ' . self::KEY], 5, 3);
-
-        self::assertSame(['x-api-key: [key], content-type: application/json', 'You sent: Bearer [key]'], [$post['body'], $get['body']]);
+        self::assertSame('HTTP 400: authentication_error: invalid x-api-key: [key]', $reply->error);
     }
 
-    /** What a model says is not spoiled: JSON stays JSON, and a key as short as a word is not looked for in it. */
+    /** Only the beginning of an answer is quoted: a key over the edge would leave a part of itself there. */
     #[Test]
-    #[TestWith(['ends-in-"', 'You sent [key], and it is a test.'])]
-    #[TestWith(['test', 'You sent test, and it is a test.'])]
-    public function a_good_answer_is_whole_without_the_key(#[\SensitiveParameter] string $key, string $expected): void
+    public function a_key_over_the_edge_of_what_is_quoted_leaves_nothing(): void
     {
-        $answer = (string) json_encode(['said' => 'You sent ' . $key . ', and it is a test.']);
-        $post = ProviderHttp::post((new FakeHttpClient())->queue(HttpResponse::make(200, $answer)), 'https://models.test', ['x-api-key' => $key], '{}', 9, 2, 0);
+        foreach ([GeminiProvider::class, AnthropicProvider::class] as $class) {
+            $refusal = HttpResponse::make(400, str_repeat('x', 290) . self::KEY);
+            $reply = $this->provider($class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
 
-        self::assertSame(['said' => $expected], json_decode($post['body'], true));
+            self::assertSame('HTTP 400: ' . str_repeat('x', 290) . '[key]', $reply->error);
+        }
+    }
+
+    /**
+     * What an answer says is read from all of it: a key may be a part of the very words a failure is known by.
+     *
+     * @param class-string<LlmProviderInterface&SupportsConnectionsInterface> $class
+     */
+    #[Test]
+    #[TestWith([AnthropicProvider::class, 'a', '{"error":{"type":"authentication_error","message":"invalid x-api-key"}}'])]
+    #[TestWith([GeminiProvider::class, 'API', '{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}'])]
+    public function a_failure_is_known_whatever_the_key_is(string $class, #[\SensitiveParameter] string $key, string $body): void
+    {
+        $http = (new FakeHttpClient())->queue(HttpResponse::make(400, $body), HttpResponse::make(400, $body));
+        $provider = $this->provider($class, $http)->withConnection($this->connection($class, key: $key));
+
+        self::assertSame([LlmFailure::Unauthorized, LlmFailure::Unauthorized], [$provider->complete(new LlmRequest('', 'hi'))->failure, $provider->refusal()]);
+    }
+
+    /**
+     * A reply is what the model said, whatever the key looks like there or as JSON writes it.
+     *
+     * @param class-string<LlmProviderInterface&SupportsConnectionsInterface> $class
+     */
+    #[Test]
+    #[TestWith([AnthropicProvider::class, '{"content":[{"type":"text","text":%s}]}'])]
+    #[TestWith([GeminiProvider::class, '{"candidates":[{"content":{"parts":[{"text":%s}]}}]}'])]
+    public function a_reply_is_as_the_model_gave_it(string $class, string $answer): void
+    {
+        foreach (['ends-in-\\', 'ends-in-"', 'test', self::KEY] as $key) {
+            $said = 'You said ' . $key . ', and it is a test.';
+            $http = (new FakeHttpClient())->queue(HttpResponse::make(200, sprintf($answer, json_encode($said))));
+            $reply = $this->provider($class, $http)->withConnection($this->connection($class, key: $key))->complete(new LlmRequest('', 'hi'));
+
+            self::assertSame([true, $said], [$reply->success, $reply->content]);
+        }
+    }
+
+    /** A server at a wrong address may show the whole request it got, and call it a success: that is no reply, and nothing of it is quoted. */
+    #[Test]
+    public function a_page_that_shows_the_request_is_not_quoted(): void
+    {
+        $answers = [];
+        foreach ([AnthropicProvider::class, GeminiProvider::class] as $class) {
+            foreach (['x-api-key: ' . self::KEY, '{"x-api-key":"' . self::KEY . '"}'] as $page) {
+                $reply = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(200, $page)))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
+                $answers[] = [$reply->success, $reply->failure, $reply->content, $reply->error];
+            }
+        }
+
+        self::assertSame([
+            [false, LlmFailure::Malformed, '', 'Invalid response structure from Claude'],
+            [false, LlmFailure::Malformed, '', 'Invalid response structure from Claude'],
+            [false, LlmFailure::Malformed, '', 'Invalid response structure from Gemini'],
+            [false, LlmFailure::Malformed, '', 'Gemini returned no content (finishReason: unknown)'],
+        ], $answers);
     }
 
     /** @param class-string<LlmProviderInterface&SupportsConnectionsInterface> $class */

@@ -284,7 +284,7 @@ final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsI
         $response = $answer['body'];
 
         if ($answer['status'] !== 200) {
-            $detail = $response !== '' ? ': ' . substr($response, 0, 300) : '';
+            $detail = $response !== '' ? ': ' . substr(ProviderHttp::withoutKey($response, $this->key()), 0, 300) : '';
 
             return new LlmResponse(
                 content: '',

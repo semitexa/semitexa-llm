@@ -23,7 +23,8 @@ final class ProviderHttp
     /**
      * @param array<string, string> $headers
      * @return array{status: int, body: string, error: string, failure: ?LlmFailure}
-     *         status 0 with `error` and `failure` set when no HTTP answer came
+     *         status 0 with `error` and `failure` set when no HTTP answer came; `body` is all that came, to be read:
+     *         what is quoted of it goes through withoutKey()
      */
     public static function post(HttpClientInterface $http, string $url, array $headers, string $payload, int $timeout, int $connectTimeout, int $retries): array
     {
@@ -85,25 +86,18 @@ final class ProviderHttp
             return ['status' => 0, 'body' => '', 'error' => $e->detail, 'failure' => LlmFailure::fromTransport($e->kind)];
         }
 
-        return ['status' => $response->status, 'body' => self::withoutKey($response->body, $headers, $response->status === 200), 'error' => '', 'failure' => null];
+        return ['status' => $response->status, 'body' => $response->body, 'error' => '', 'failure' => null];
     }
 
     /**
-     * An answer is quoted in errors, in the log and the chat, and who gave it may have quoted the key in it. A short
-     * key ("test", of a server at home) may be a word of a good answer, which is read and not quoted: it stays there.
-     *
-     * @param array<string, string> $headers
+     * Text of an answer as an error, the log or the chat may quote it: whoever gave the answer may have quoted the
+     * key in it. Only for what is shown, and before it is cut: what an answer says is read from all of it, for a key
+     * may be a part of the very words it is read by.
      */
-    private static function withoutKey(string $body, array $headers, bool $good): string
+    public static function withoutKey(string $text, #[\SensitiveParameter] string $key): string
     {
-        foreach ($headers as $name => $value) {
-            $key = (string) preg_replace('/^Bearer\s+/i', '', $value);
-            if (preg_match('/key|authorization/i', $name) === 1 && (!$good || strlen($key) >= 8)) {
-                $body = str_replace([$key, substr((string) json_encode($key), 1, -1)], '[key]', $body);
-            }
-        }
-
-        return $body;
+        // As JSON writes it first: a key that ends in a backslash is the beginning of its own JSON form.
+        return $key === '' ? $text : str_replace([substr((string) json_encode($key), 1, -1), $key], '[key]', $text);
     }
 
     /**
