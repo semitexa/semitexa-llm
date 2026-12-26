@@ -11,6 +11,7 @@ use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
@@ -19,6 +20,7 @@ use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
+#[AsLlmProvider('remote_ollama')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::RemoteOllama)]
 final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnectionsInterface
 {

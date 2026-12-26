@@ -11,6 +11,7 @@ use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
@@ -53,6 +54,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * Prefixes below the model's minimum are simply not cached — no error. Watch
  * `LlmResponse::$cachedTokens` to see whether it pays off.
  */
+#[AsLlmProvider('anthropic')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Anthropic)]
 final class AnthropicProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
@@ -234,7 +236,7 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
 
     private function key(): string
     {
-        return $this->connection !== null ? $this->connection->key() : $this->apiKey;
+        return $this->keyOr($this->apiKey);
     }
 
     /** @return array<string, string> */

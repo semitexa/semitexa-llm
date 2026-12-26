@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Semitexa\Llm\Application\Service\Connection;
 
 use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
-use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 
 /**
@@ -19,28 +19,28 @@ final readonly class ConnectionsInUse
     public const UNREADABLE = '?';
 
     /** @param list<LlmConnection> $connections best first */
-    private function __construct(private array $connections) {}
+    private function __construct(private array $connections, private LlmProviderRegistry $providers) {}
 
-    public static function read(?LlmConnectionSourceInterface $source, ?LoggerInterface $logger): self
+    public static function read(?LlmConnectionSourceInterface $source, LlmProviderRegistry $providers, ?LoggerInterface $logger): self
     {
         try {
-            return new self($source?->connections() ?? []);
+            return new self($source?->connections() ?? [], $providers);
         } catch (\Throwable $e) {
             // Not an empty list: whose key would answer then, nobody could say.
             $logger?->error('llm.connections_unreadable', ['error' => $e::class . ': ' . $e->getMessage()]);
 
-            return new self([new LlmConnection('', self::UNREADABLE, '', [''], owner: '')]);
+            return new self([new LlmConnection('', self::UNREADABLE, '', [''], owner: '')], $providers);
         }
     }
 
     /**
-     * The one that serves $backend, or whatever is in use when none is named; null = the settings' provider does.
+     * The one that serves $provider, or whatever is in use when none is named; null = the settings' provider does.
      * A site with a connection of its own stays with it even when none is of that kind.
      */
-    public function serving(?LlmBackend $backend): ?LlmConnection
+    public function serving(?string $provider): ?LlmConnection
     {
         foreach ($this->connections as $connection) {
-            if ($backend === null || $connection->provider === $backend->value) {
+            if ($provider === null || $connection->provider === $provider) {
                 return $connection;
             }
         }
@@ -50,16 +50,18 @@ final readonly class ConnectionsInUse
 
     /**
      * Whether the one in use serves every route, whatever the route names: a site's own has no reserve behind it,
-     * and one of a kind nobody here has must not be passed over.
+     * and one of a kind nobody here can be asked for must not be passed over.
      */
     public function serveAlone(): bool
     {
         return $this->connections !== [] && ($this->connections[0]->owner !== null || $this->kind() === null);
     }
 
-    /** The kind of the one in use; null when there is none, or it is of a kind nobody here has. */
-    public function kind(): ?LlmBackend
+    /** The kind of the one in use; null when there is none, or it is of a kind nobody here can be asked for. */
+    public function kind(): ?string
     {
-        return LlmBackend::tryFrom($this->connections[0]->provider ?? '');
+        $kind = $this->connections[0]->provider ?? '';
+
+        return $this->providers->problemOf($kind) === null ? $kind : null;
     }
 }

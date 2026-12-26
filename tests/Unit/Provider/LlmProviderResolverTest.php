@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
@@ -298,10 +299,7 @@ final class LlmProviderResolverTest extends TestCase
             $this->set($provider, 'baseUrl', $url);
         }
 
-        $this->set($resolver, 'local', $local);
-        $this->set($resolver, 'remote', $remote);
-        $this->set($resolver, 'gemini', $gemini);
-        $this->set($resolver, 'anthropic', $anthropic);
+        $this->set($resolver, 'providers', LlmProviderRegistry::of(['local' => $local, 'remote_ollama' => $remote, 'gemini' => $gemini, 'anthropic' => $anthropic]));
 
         return $resolver;
     }

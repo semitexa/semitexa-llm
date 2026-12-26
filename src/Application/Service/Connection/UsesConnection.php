@@ -10,7 +10,8 @@ use Semitexa\Llm\Domain\Model\LlmConnection;
 /**
  * What every provider does alike with a stored connection: the address, the key
  * and the models come from it instead of .env. The limits (timeouts, retries)
- * stay those of .env.
+ * stay those of .env. The class has $baseUrl and $model, sends keyOr() and no
+ * key of its own, and asks mayAsk() before it switches to another model.
  *
  * @phpstan-require-implements SupportsConnectionsInterface
  */
@@ -45,6 +46,12 @@ trait UsesConnection
     private function mayAsk(string $model): bool
     {
         return $this->connection === null || in_array($model, $this->connection->models, true);
+    }
+
+    /** The key to send. A connection's own and no other, be it empty: the one of .env is not for the address a connection names. */
+    private function keyOr(#[\SensitiveParameter] string $ofSettings): string
+    {
+        return $this->connection !== null ? $this->connection->key() : $ofSettings;
     }
 
     /** What an error says when there is no key: the setting, or the connection by its name. */
