@@ -85,20 +85,21 @@ final class ProviderHttp
             return ['status' => 0, 'body' => '', 'error' => $e->detail, 'failure' => LlmFailure::fromTransport($e->kind)];
         }
 
-        return ['status' => $response->status, 'body' => self::withoutKey($response->body, $headers), 'error' => '', 'failure' => null];
+        return ['status' => $response->status, 'body' => self::withoutKey($response->body, $headers, $response->status === 200), 'error' => '', 'failure' => null];
     }
 
     /**
-     * An answer is quoted in errors, in the log and the chat, and who gave it may have quoted the key in it.
+     * An answer is quoted in errors, in the log and the chat, and who gave it may have quoted the key in it. A short
+     * key ("test", of a server at home) may be a word of a good answer, which is read and not quoted: it stays there.
      *
      * @param array<string, string> $headers
      */
-    private static function withoutKey(string $body, array $headers): string
+    private static function withoutKey(string $body, array $headers, bool $good): string
     {
         foreach ($headers as $name => $value) {
             $key = (string) preg_replace('/^Bearer\s+/i', '', $value);
-            if (preg_match('/key|authorization/i', $name) === 1 && strlen($key) >= 8) {
-                $body = str_replace([$key, trim((string) json_encode($key), '"')], '[key]', $body);
+            if (preg_match('/key|authorization/i', $name) === 1 && (!$good || strlen($key) >= 8)) {
+                $body = str_replace([$key, substr((string) json_encode($key), 1, -1)], '[key]', $body);
             }
         }
 

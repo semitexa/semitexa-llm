@@ -34,15 +34,18 @@ final class LlmConnectionTest extends TestCase
         yield 'json_encode' => [static fn (LlmConnection $c): string => (string) json_encode($c)];
         yield 'an array of it' => [static fn (LlmConnection $c): string => print_r((array) $c, true)];
         yield 'the trace of a refusal in its constructor' => [static function (): string {
-            $trace = '';
+            // Off, a trace holds no arguments at all, and this would show nothing.
+            $before = (string) ini_set('zend.exception_ignore_args', '0');
             try {
                 // @phpstan-ignore argument.type (a wrong type is the point: the error's trace holds the arguments)
                 new LlmConnection('c1', 'gemini', 'Main', ['m'], '', self::KEY, ['not a name']);
             } catch (\TypeError $e) {
-                $trace = print_r($e->getTrace(), true) . $e;
+                return print_r($e->getTrace()[0]['args'] ?? [], true) . $e;
+            } finally {
+                ini_set('zend.exception_ignore_args', $before);
             }
 
-            return $trace . 'c1 Main';
+            return '';
         }];
     }
 
@@ -78,7 +81,24 @@ final class LlmConnectionTest extends TestCase
             $this->connection(self::KEY, id: '', revision: '')->mark(),
         ];
 
-        self::assertSame(['c1.1', 'c1.2', 'c2.1', 'c1.1@site', '.'], $marks);
+        self::assertSame(['c1/1', 'c1/2', 'c2/1', 'c1/1@site', '/'], $marks);
+    }
+
+    /** What is remembered of the one that failed would be held against the one that came in its place. */
+    #[Test]
+    public function no_two_connections_have_one_mark(): void
+    {
+        $parts = ['a', 'a/b', 'a.b', 'a@b', 'a%2Fb', 'b', 'b/a', ''];
+        $marks = [];
+        foreach ($parts as $id) {
+            foreach ($parts as $revision) {
+                foreach ([null, ...$parts] as $owner) {
+                    $marks[] = new LlmConnection($id, 'gemini', 'Main', ['m'], owner: $owner, revision: $revision)->mark();
+                }
+            }
+        }
+
+        self::assertCount(576, array_unique($marks));
     }
 
     /** Nothing could be asked of it, and a check of it would find nothing wrong. */

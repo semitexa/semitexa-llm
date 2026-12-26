@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Llm\Application\Service\Connection;
+
+use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
+use Semitexa\Llm\Domain\Enum\LlmBackend;
+use Semitexa\Llm\Domain\Model\LlmConnection;
+
+/**
+ * The stored connections as one call found them. A call reads them once and asks here from then on: read a second
+ * time half way through, a source that had just failed could say "none", and the settings' key would answer.
+ */
+final readonly class ConnectionsInUse
+{
+    /** The kind of the one that stands for connections which could not be read. */
+    public const UNREADABLE = '?';
+
+    /** @param list<LlmConnection> $connections best first */
+    private function __construct(private array $connections) {}
+
+    public static function read(?LlmConnectionSourceInterface $source, ?LoggerInterface $logger): self
+    {
+        try {
+            return new self($source?->connections() ?? []);
+        } catch (\Throwable $e) {
+            // Not an empty list: whose key would answer then, nobody could say.
+            $logger?->error('llm.connections_unreadable', ['error' => $e::class . ': ' . $e->getMessage()]);
+
+            return new self([new LlmConnection('', self::UNREADABLE, '', [''], owner: '')]);
+        }
+    }
+
+    /**
+     * The one that serves $backend, or whatever is in use when none is named; null = the settings' provider does.
+     * A site with a connection of its own stays with it even when none is of that kind.
+     */
+    public function serving(?LlmBackend $backend): ?LlmConnection
+    {
+        foreach ($this->connections as $connection) {
+            if ($backend === null || $connection->provider === $backend->value) {
+                return $connection;
+            }
+        }
+
+        return ($this->connections[0]->owner ?? null) !== null ? $this->connections[0] : null;
+    }
+
+    /**
+     * Whether the one in use serves every route, whatever the route names: a site's own has no reserve behind it,
+     * and one of a kind nobody here has must not be passed over.
+     */
+    public function serveAlone(): bool
+    {
+        return $this->connections !== [] && ($this->connections[0]->owner !== null || $this->kind() === null);
+    }
+
+    /** The kind of the one in use; null when there is none, or it is of a kind nobody here has. */
+    public function kind(): ?LlmBackend
+    {
+        return LlmBackend::tryFrom($this->connections[0]->provider ?? '');
+    }
+}

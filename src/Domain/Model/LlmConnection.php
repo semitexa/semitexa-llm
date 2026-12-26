@@ -61,10 +61,10 @@ final readonly class LlmConnection
      * What a worker remembers of a provider (a model set aside, a cached
      * prefix, its health) is kept under this, so that one connection's is never
      * taken for another's, nor one site's for another site's of the same id.
-     * Never empty; says nothing of the key.
+     * Never empty; says nothing of the key. The parts are encoded, or "a/b" and "c" would be marked as "a" and "b/c".
      */
     public function mark(): string
     {
-        return $this->id . '.' . $this->revision . ($this->owner === null ? '' : '@' . $this->owner);
+        return rawurlencode($this->id) . '/' . rawurlencode($this->revision) . ($this->owner === null ? '' : '@' . rawurlencode($this->owner));
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Llm\Tests\Unit\Connection;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -63,8 +64,8 @@ final class StoredConnectionsTest extends TestCase
     {
         $resolver = $this->resolver($this->gemini('c1'), $this->claude('c2'));
 
-        self::assertSame(['gemini c1.', LlmBackend::Gemini, true], [self::said($resolver->provider()), $resolver->backend(), $resolver->supportsTools()]);
-        self::assertSame('gemini c1.', self::said($resolver->route('chat')), 'an unconfigured route is the one in use');
+        self::assertSame(['gemini c1/', LlmBackend::Gemini, true], [self::said($resolver->provider()), $resolver->backend(), $resolver->supportsTools()]);
+        self::assertSame(['gemini c1/', 'gemini c1/'], [self::said($resolver->route('chat')), self::said($resolver->fromMembers([]))], 'a route nobody configured, and no members, are the one in use');
     }
 
     #[Test]
@@ -108,7 +109,7 @@ final class StoredConnectionsTest extends TestCase
     {
         $resolver = $this->resolver($this->gemini('c1'), $this->claude('c2'), $this->claude('c3'));
 
-        self::assertSame(['gemini c1.', 'anthropic c2.', 'remote ollama', 'ollama'], [
+        self::assertSame(['gemini c1/', 'anthropic c2/', 'remote ollama', 'ollama'], [
             self::said($resolver->provider(LlmBackend::Gemini)),
             self::said($resolver->provider(LlmBackend::Anthropic)),
             $resolver->provider(LlmBackend::RemoteOllama) instanceof RemoteOllamaProvider ? 'remote ollama' : '',
@@ -124,10 +125,10 @@ final class StoredConnectionsTest extends TestCase
         putenv('LLM_FALLBACK=anthropic');
         $resolver = $this->resolver($this->gemini('c1'));
 
-        self::assertSame([['gemini', 'anthropic'], ['gemini c1.', 'anthropic']], [$resolver->routeSpecs('chat'), self::members($resolver->route('chat'))]);
+        self::assertSame([['gemini', 'anthropic'], ['gemini c1/', 'anthropic']], [$resolver->routeSpecs('chat'), self::members($resolver->route('chat'))]);
 
         putenv('LLM_ROUTE_CHAT=anthropic,gemini:model-of-c1,local');
-        self::assertSame(['anthropic', 'gemini c1.', 'ollama'], self::members($resolver->route('chat')));
+        self::assertSame(['anthropic', 'gemini c1/', 'ollama'], self::members($resolver->route('chat')));
     }
 
     /**
@@ -152,7 +153,7 @@ final class StoredConnectionsTest extends TestCase
             'the decider of another' => $resolver->deciderProvider(LlmBackend::Anthropic),
             'the decider of a route' => $resolver->deciderRoute('chat'),
         ] as $what => $provider) {
-            self::assertSame('gemini own.@site', self::said($provider), $what);
+            self::assertSame('gemini own/@site', self::said($provider), $what);
         }
         self::assertTrue($resolver->routeSupportsTools('chat'), 'its own takes them, whatever the route names');
     }
@@ -176,17 +177,17 @@ final class StoredConnectionsTest extends TestCase
     {
         $resolver = $this->resolver($this->gemini('own', owner: 'site'), $this->claude('own2', owner: 'site'));
 
-        self::assertSame(['anthropic own2.@site', 'gemini own.@site'], [self::said($resolver->provider(LlmBackend::Anthropic)), self::said($resolver->provider(LlmBackend::RemoteOllama))]);
+        self::assertSame(['anthropic own2/@site', 'gemini own/@site'], [self::said($resolver->provider(LlmBackend::Anthropic)), self::said($resolver->provider(LlmBackend::RemoteOllama))]);
 
         // The routes of the settings are the platform's: a site's are served by the one it has in use.
         putenv('LLM_ROUTE_CHAT=anthropic,local');
-        self::assertSame(['gemini own.@site', true], [self::said($resolver->route('chat')), $resolver->routeSupportsTools('chat')]);
+        self::assertSame(['gemini own/@site', true], [self::said($resolver->route('chat')), $resolver->routeSupportsTools('chat')]);
 
         // And so it is asked whether it takes tools, not the one a route names: this one would drop them without a word.
         putenv('LLM_ROUTE_CHAT=anthropic');
         $ollama = new LlmConnection('own3', 'remote_ollama', 'Ours', ['m'], 'https://own3.test', owner: 'site');
         $resolver = $this->resolver($ollama, $this->claude('own2', owner: 'site'));
-        self::assertSame(['remote_ollama own3.@site', false], [self::said($resolver->route('chat')), $resolver->routeSupportsTools('chat')]);
+        self::assertSame(['remote_ollama own3/@site', false], [self::said($resolver->route('chat')), $resolver->routeSupportsTools('chat')]);
     }
 
     /** The decider model of the settings names a model the connection may not have: then the connection's own decides. */
@@ -200,8 +201,14 @@ final class StoredConnectionsTest extends TestCase
         $own = $this->resolver($this->gemini('own', ['large', 'small'], 'site'));
         self::assertSame(['small', 'large'], [$own->deciderRoute('chat')->model(), $own->route('chat')->model()], 'and of a site\'s own the same');
 
-        // The plain one is of LLM_BACKEND's provider alone, as before.
+        // Whatever kind is asked for by name: the setting is that of the one which serves.
+        self::assertSame(['small', 'gemini own/@site'], [$own->deciderProvider(LlmBackend::Anthropic)->model(), self::said($own->deciderProvider(LlmBackend::Anthropic))]);
+        putenv('LLM_DECIDER_MODEL_ANTHROPIC=small');
         putenv('LLM_DECIDER_MODEL_GEMINI');
+        self::assertSame('large', $own->deciderProvider(LlmBackend::Anthropic)->model());
+        putenv('LLM_DECIDER_MODEL_ANTHROPIC');
+
+        // The plain one is of LLM_BACKEND's provider alone, as before.
         putenv('LLM_DECIDER_MODEL=small');
         self::assertSame('large', $this->resolver($this->gemini('c1', ['large', 'small']))->deciderProvider()->model());
         putenv('LLM_BACKEND=gemini');
@@ -227,6 +234,52 @@ final class StoredConnectionsTest extends TestCase
         }
         $this->http->assertSentCount(0);
         self::assertSame(['llm.connections_unreadable', ['error' => 'RuntimeException: the database is away']], $this->logged[0]);
+    }
+
+    /**
+     * Read a second time in one call, the source could say "none" after it had failed, and .env's key would answer.
+     *
+     * @param \Closure(LlmProviderResolver): (LlmProviderInterface|bool) $call
+     */
+    #[Test]
+    #[DataProvider('calls')]
+    public function one_call_looks_at_the_connections_once(\Closure $call): void
+    {
+        $source = new class implements LlmConnectionSourceInterface {
+            public int $read = 0;
+
+            public function connections(): array
+            {
+                return ++$this->read === 1 ? throw new \RuntimeException('the database is away') : [];
+            }
+        };
+        $resolver = $this->resolver(null);
+        self::set($resolver, 'connections', $source);
+        $said = static function () use ($call, $resolver, $source): array {
+            $answer = $call($resolver);
+
+            return [$source->read, $answer instanceof LlmProviderInterface ? $answer->name() : $answer];
+        };
+
+        // The one that stands for connections nobody could read takes tools, and refuses the call. The settings' does not take any.
+        $tools = is_bool($call($this->resolver()));
+        self::assertSame([1, $tools ? true : 'unavailable'], $said());
+        self::assertSame([2, $tools ? false : 'ollama'], $said(), 'the next call looks again');
+    }
+
+    /** @return iterable<string, array{\Closure(LlmProviderResolver): (LlmProviderInterface|bool)}> */
+    public static function calls(): iterable
+    {
+        yield 'the one in use' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->provider()];
+        yield 'one by name' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->provider(LlmBackend::Local)];
+        yield 'the decider' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->deciderProvider()];
+        yield 'a route' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->route('chat')];
+        yield 'the decider of a route' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->deciderRoute('chat')];
+        yield 'the members of a turn' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->fromMembers(['local'])];
+        yield 'their deciders' => [static fn (LlmProviderResolver $r): LlmProviderInterface => $r->fromMembers(['local'], true)];
+        yield 'whether it takes tools' => [static fn (LlmProviderResolver $r): bool => $r->supportsTools()];
+        yield 'whether a route takes tools' => [static fn (LlmProviderResolver $r): bool => $r->routeSupportsTools('chat')];
+        yield 'whether the members of a turn take tools' => [static fn (LlmProviderResolver $r): bool => $r->membersSupportTools(['local'])];
     }
 
     /** A package that brought the kind is gone: nobody else answers instead of it. */

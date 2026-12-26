@@ -76,7 +76,7 @@ final class ConnectedProvidersTest extends TestCase
         $reply = $provider->complete(new LlmRequest('system', 'hi'));
 
         self::assertSame(['hi', true], [$reply->content, $provider->healthCheck()]);
-        self::assertSame(['https://models.test/api', 'one', 'c1.1'], [$provider->baseUrl(), $provider->model(), $provider->connectionMark()]);
+        self::assertSame(['https://models.test/api', 'one', 'c1/1'], [$provider->baseUrl(), $provider->model(), $provider->connectionMark()]);
         self::assertSame(
             [['POST', 'https://models.test/api' . $replies], ['GET', 'https://models.test/api' . $models]],
             array_map(static fn (HttpRequest $r): array => [$r->method, $r->url], $http->recorded()),
@@ -111,7 +111,7 @@ final class ConnectedProvidersTest extends TestCase
             $connected = $provider->withConnection($this->connection($class));
 
             self::assertSame(['two', 'one', 'other'], [$connected->withModel('two')->model(), $connected->withModel('other')->model(), $provider->withModel('other')->model()]);
-            self::assertSame('c1.1', $connected->withModel('two')->connectionMark());
+            self::assertSame('c1/1', $connected->withModel('two')->connectionMark());
         }
     }
 
@@ -192,7 +192,7 @@ final class ConnectedProvidersTest extends TestCase
                 FailoverProvider::benchKey($provider->withConnection($this->connection($class, revision: '2'))),
             ];
 
-            self::assertSame([$provider->name() . ':one@https://models.test/api#c1.1', $provider->name() . ':one@https://models.test/api#c2.1', $provider->name() . ':one@https://models.test/api#c1.2'], $keys);
+            self::assertSame([$provider->name() . ':one@https://models.test/api#c1/1', $provider->name() . ':one@https://models.test/api#c2/1', $provider->name() . ':one@https://models.test/api#c1/2'], $keys);
             self::assertSame($provider->name() . ':model-of-settings@https://settings.test', FailoverProvider::benchKey($provider));
         }
     }
@@ -230,11 +230,12 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     #[TestWith([400, 'made-up-key-of-a-connection', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
     #[TestWith([400, 'made/up/key', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
-    #[TestWith([400, 'short', 'HTTP 400: {"error":{"message":"The key short is not valid, short."}}'])]
+    #[TestWith([400, 'short', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
+    #[TestWith([400, 'ends-in-"', 'HTTP 400: {"error":{"message":"The key [key] is not valid, [key]."}}'])]
     public function a_provider_that_quotes_the_key_does_not_bring_it_into_the_error(int $status, #[\SensitiveParameter] string $key, string $expected): void
     {
         foreach ([GeminiProvider::class, AnthropicProvider::class] as $class) {
-            foreach ([$key, trim((string) json_encode($key), '"')] as $quoted) {
+            foreach ([$key, substr((string) json_encode($key), 1, -1)] as $quoted) {
                 $refusal = HttpResponse::make($status, sprintf('{"error":{"message":"The key %1$s is not valid, %1$s."}}', $quoted));
                 $reply = $this->provider($class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection($class, key: $key))->complete(new LlmRequest('', 'hi'));
 
@@ -253,6 +254,18 @@ final class ConnectedProvidersTest extends TestCase
         $get = ProviderHttp::get($http, 'https://models.test', ['Authorization' => 'Bearer ' . self::KEY], 5, 3);
 
         self::assertSame(['x-api-key: [key], content-type: application/json', 'You sent: Bearer [key]'], [$post['body'], $get['body']]);
+    }
+
+    /** What a model says is not spoiled: JSON stays JSON, and a key as short as a word is not looked for in it. */
+    #[Test]
+    #[TestWith(['ends-in-"', 'You sent [key], and it is a test.'])]
+    #[TestWith(['test', 'You sent test, and it is a test.'])]
+    public function a_good_answer_is_whole_without_the_key(#[\SensitiveParameter] string $key, string $expected): void
+    {
+        $answer = (string) json_encode(['said' => 'You sent ' . $key . ', and it is a test.']);
+        $post = ProviderHttp::post((new FakeHttpClient())->queue(HttpResponse::make(200, $answer)), 'https://models.test', ['x-api-key' => $key], '{}', 9, 2, 0);
+
+        self::assertSame(['said' => $expected], json_decode($post['body'], true));
     }
 
     /** @param class-string<LlmProviderInterface&SupportsConnectionsInterface> $class */
