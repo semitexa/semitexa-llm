@@ -59,7 +59,7 @@ final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnec
 
     public static function type(): LlmProviderType
     {
-        return new LlmProviderType('remote_ollama', 'Ollama', '', 'gemma4:e2b', needsKey: false);
+        return new LlmProviderType('remote_ollama', 'Ollama', '', 'gemma4:e2b', needsKey: false, addressExample: 'http://192.168.1.10:11434');
     }
 
     /**

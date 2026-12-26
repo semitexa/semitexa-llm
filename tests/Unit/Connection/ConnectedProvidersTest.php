@@ -17,9 +17,11 @@ use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
+use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Llm\Domain\Model\LlmRequest;
@@ -34,6 +36,7 @@ final class ConnectedProvidersTest extends TestCase
     private const ANSWERS = [
         GeminiProvider::class => ['{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}', '{"name":"models/one"}'],
         AnthropicProvider::class => ['{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}', '{"id":"one"}'],
+        OpenAiCompatibleProvider::class => ['{"choices":[{"message":{"content":"hi"}}]}', '{"id":"one"}'],
         RemoteOllamaProvider::class => ['{"message":{"content":"hi"}}', '{"models":[{"name":"one"},{"name":"two:latest"}]}'],
     ];
 
@@ -56,11 +59,12 @@ final class ConnectedProvidersTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{class-string<LlmProviderInterface&SupportsConnectionsInterface>, string, string, string}> class, the address its replies come from, that of its models, the key's header */
+    /** @return iterable<string, array{class-string<LlmProviderInterface&SupportsConnectionsInterface>, string, string, string}> class, the address its replies come from, that of its models, the header with the key */
     public static function providers(): iterable
     {
-        yield 'gemini' => [GeminiProvider::class, '/models/one:generateContent', '/models/one', 'x-goog-api-key'];
-        yield 'anthropic' => [AnthropicProvider::class, '/messages', '/models/one', 'x-api-key'];
+        yield 'gemini' => [GeminiProvider::class, '/models/one:generateContent', '/models/one', 'x-goog-api-key: ' . self::KEY];
+        yield 'anthropic' => [AnthropicProvider::class, '/messages', '/models/one', 'x-api-key: ' . self::KEY];
+        yield 'compatible' => [OpenAiCompatibleProvider::class, '/chat/completions', '/models/one', 'Authorization: Bearer ' . self::KEY];
         yield 'ollama' => [RemoteOllamaProvider::class, '/api/chat', '/api/tags', ''];
     }
 
@@ -81,8 +85,9 @@ final class ConnectedProvidersTest extends TestCase
             [['POST', 'https://models.test/api' . $replies], ['GET', 'https://models.test/api' . $models]],
             array_map(static fn (HttpRequest $r): array => [$r->method, $r->url], $http->recorded()),
         );
+        $name = explode(':', $header)[0];
         foreach ($http->recorded() as $request) {
-            self::assertSame($header === '' ? [] : [self::KEY], $header === '' ? array_diff(array_keys($request->headers), ['Content-Type']) : [$request->header($header)]);
+            self::assertSame($header === '' ? [] : [$header], $header === '' ? array_diff(array_keys($request->headers), ['Content-Type']) : [$name . ': ' . $request->header($name)]);
         }
         // The one the worker shares is as it was.
         self::assertSame(['https://settings.test', 'model-of-settings', ''], [$shared->baseUrl(), $shared->model(), $shared->connectionMark()]);
@@ -98,6 +103,7 @@ final class ConnectedProvidersTest extends TestCase
         self::assertSame([
             GeminiProvider::class => 'https://generativelanguage.googleapis.com/v1beta',
             AnthropicProvider::class => 'https://api.anthropic.com/v1',
+            OpenAiCompatibleProvider::class => '',
             RemoteOllamaProvider::class => '',
         ][$class], $provider->baseUrl());
         self::assertSame($class::type()->address, $provider->baseUrl());
@@ -106,7 +112,7 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     public function through_a_connection_only_its_own_models_are_asked_for(): void
     {
-        foreach ([GeminiProvider::class, AnthropicProvider::class] as $class) {
+        foreach ([GeminiProvider::class, AnthropicProvider::class, OpenAiCompatibleProvider::class] as $class) {
             $provider = $this->provider($class, new FakeHttpClient());
             $connected = $provider->withConnection($this->connection($class));
 
@@ -129,6 +135,18 @@ final class ConnectedProvidersTest extends TestCase
         }
     }
 
+    /** Whether it needs one, the service decides. It is never sent the key of the settings: that one is for another address. */
+    #[Test]
+    public function a_service_that_may_need_no_key_is_asked_without_one(): void
+    {
+        $http = (new FakeHttpClient())->queue(HttpResponse::make(200, self::ANSWERS[OpenAiCompatibleProvider::class][0]), HttpResponse::make(200, ''), HttpResponse::make(401, '{"error":{"message":"No auth credentials found","code":401}}'));
+        $provider = $this->provider(OpenAiCompatibleProvider::class, $http)->withConnection($this->connection(OpenAiCompatibleProvider::class, key: null));
+
+        self::assertSame(['hi', true, LlmFailure::Unauthorized], [$provider->complete(new LlmRequest('', 'hi'))->content, $provider->healthCheck(), $provider->trial('one')]);
+        self::assertSame([null, null, null], array_map(static fn (HttpRequest $r): ?string => $r->header('Authorization'), $http->recorded()));
+        self::assertSame([3, 0], [count($http->recorded()), substr_count(print_r($http->recorded(), true), self::KEY_OF_SETTINGS)]);
+    }
+
     /** @return iterable<string, array{HttpResponse|HttpTransportException, ?LlmFailure}> */
     public static function answers(): iterable
     {
@@ -147,7 +165,8 @@ final class ConnectedProvidersTest extends TestCase
     #[DataProvider('answers')]
     public function a_refusal_says_of_what_kind_it_is(HttpResponse|HttpTransportException $answer, ?LlmFailure $expected): void
     {
-        foreach (array_keys(self::ANSWERS) as $class) {
+        // A service of the OpenAI API is asked otherwise: OpenAiCompatibleProviderTest.
+        foreach ([GeminiProvider::class, AnthropicProvider::class, RemoteOllamaProvider::class] as $class) {
             $http = (new FakeHttpClient())->queue($answer);
 
             self::assertSame($expected, $this->provider($class, $http)->withConnection($this->connection($class))->refusal('two'), $class);
@@ -277,7 +296,7 @@ final class ConnectedProvidersTest extends TestCase
     public function a_provider_that_shows_the_ends_of_the_key_does_not_bring_them_into_the_error(string $said, string $expected): void
     {
         $body = static fn (string $message): string => (string) json_encode(['error' => ['type' => 'authentication_error', 'message' => $message]]);
-        foreach ([GeminiProvider::class => $body($expected), AnthropicProvider::class => 'authentication_error: ' . $expected] as $class => $error) {
+        foreach ([GeminiProvider::class => $body($expected), AnthropicProvider::class => 'authentication_error: ' . $expected, OpenAiCompatibleProvider::class => $expected] as $class => $error) {
             $reply = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(401, $body($said))))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
 
             self::assertSame(['HTTP 401: ' . $error, LlmFailure::Unauthorized], [$reply->error, $reply->failure]);
@@ -324,10 +343,12 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     public function the_words_of_an_error_are_without_the_key(): void
     {
-        $refusal = HttpResponse::make(400, '{"error":{"type":"authentication_error","message":"invalid x-api-key: ' . self::KEY . '"}}');
-        $reply = $this->provider(AnthropicProvider::class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection(AnthropicProvider::class))->complete(new LlmRequest('', 'hi'));
+        foreach ([AnthropicProvider::class => 'authentication_error: invalid key: [key]', OpenAiCompatibleProvider::class => 'invalid key: [key]'] as $class => $words) {
+            $refusal = HttpResponse::make(400, '{"error":{"type":"authentication_error","message":"invalid key: ' . self::KEY . '"}}');
+            $reply = $this->provider($class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
 
-        self::assertSame('HTTP 400: authentication_error: invalid x-api-key: [key]', $reply->error);
+            self::assertSame('HTTP 400: ' . $words, $reply->error);
+        }
     }
 
     /**
@@ -340,12 +361,16 @@ final class ConnectedProvidersTest extends TestCase
     #[TestWith([GeminiProvider::class, '{"candidates":[{"finishReason":"%s"}]}', 'Gemini returned no content (finishReason: [key])', LlmFailure::Malformed])]
     #[TestWith([AnthropicProvider::class, '{"content":[],"stop_reason":"refusal","stop_details":{"category":"%s"}}', 'Claude declined the request (refusal: [key])', LlmFailure::Refused])]
     #[TestWith([AnthropicProvider::class, '{"content":[],"stop_reason":"%s"}', 'Claude returned no content (stop_reason: [key])', LlmFailure::Malformed])]
+    #[TestWith([OpenAiCompatibleProvider::class, '{"choices":[{"message":{"refusal":"%s"}}]}', 'The model declined the request: [key]', LlmFailure::Refused])]
+    #[TestWith([OpenAiCompatibleProvider::class, '{"choices":[{"message":{"content":""},"finish_reason":"%s"}]}', 'The model gave no answer (finish_reason: [key])', LlmFailure::Malformed])]
+    #[TestWith([OpenAiCompatibleProvider::class, '{"choices":[{"message":{"tool_calls":[{"function":{"name":"%s","arguments":"{"}}]}}]}', 'The model called [key] with arguments that cannot be read (finish_reason: unknown)', LlmFailure::Malformed])]
+    #[TestWith([OpenAiCompatibleProvider::class, '{"error":"Bad header: Bearer %s"}', 'The service answered with an error: Bad header: Bearer [key]', LlmFailure::Malformed])]
     public function a_failure_with_a_good_status_is_without_the_key(string $class, string $answer, string $error, LlmFailure $failure): void
     {
         $provider = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(200, sprintf($answer, self::KEY)), HttpResponse::make(200, sprintf($answer, self::KEY_OF_SETTINGS))));
 
         foreach ([$provider->withConnection($this->connection($class)), $provider] as $asked) {
-            $reply = $asked->complete(new LlmRequest('', 'hi'));
+            $reply = $asked->complete(new LlmRequest('', 'hi', tools: [['name' => 'now', 'description' => '']]));
 
             self::assertSame([false, '', null, $error, $failure], [$reply->success, $reply->content, $reply->toolCall, $reply->error, $reply->failure]);
             self::assertGreaterThan(0.0, $reply->latencyMs);
@@ -356,7 +381,7 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     public function a_key_over_the_edge_of_what_is_quoted_leaves_nothing(): void
     {
-        foreach ([GeminiProvider::class, AnthropicProvider::class] as $class) {
+        foreach ([GeminiProvider::class, AnthropicProvider::class, OpenAiCompatibleProvider::class] as $class) {
             $refusal = HttpResponse::make(400, str_repeat('x', 290) . self::KEY);
             $reply = $this->provider($class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
 
@@ -372,12 +397,13 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     #[TestWith([AnthropicProvider::class, 'a', '{"error":{"type":"authentication_error","message":"invalid x-api-key"}}'])]
     #[TestWith([GeminiProvider::class, 'API', '{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}'])]
+    #[TestWith([OpenAiCompatibleProvider::class, 'a', '{"error":{"type":"authentication_error","message":"invalid"}}'])]
     public function a_failure_is_known_whatever_the_key_is(string $class, #[\SensitiveParameter] string $key, string $body): void
     {
         $http = (new FakeHttpClient())->queue(HttpResponse::make(400, $body), HttpResponse::make(400, $body));
         $provider = $this->provider($class, $http)->withConnection($this->connection($class, key: $key));
 
-        self::assertSame([LlmFailure::Unauthorized, LlmFailure::Unauthorized], [$provider->complete(new LlmRequest('', 'hi'))->failure, $provider->refusal()]);
+        self::assertSame([LlmFailure::Unauthorized, LlmFailure::Unauthorized], [$provider->complete(new LlmRequest('', 'hi'))->failure, $provider instanceof TriesModelsInterface ? $provider->trial('one') : $provider->refusal()]);
     }
 
     /**
@@ -388,6 +414,7 @@ final class ConnectedProvidersTest extends TestCase
     #[Test]
     #[TestWith([AnthropicProvider::class, '{"content":[{"type":"text","text":%s}]}'])]
     #[TestWith([GeminiProvider::class, '{"candidates":[{"content":{"parts":[{"text":%s}]}}]}'])]
+    #[TestWith([OpenAiCompatibleProvider::class, '{"choices":[{"message":{"content":%s}}]}'])]
     public function a_reply_is_as_the_model_gave_it(string $class, string $answer): void
     {
         foreach (['ends-in-\\', 'ends-in-"', 'test', self::KEY] as $key) {
@@ -404,7 +431,7 @@ final class ConnectedProvidersTest extends TestCase
     public function a_page_that_shows_the_request_is_not_quoted(): void
     {
         $answers = [];
-        foreach ([AnthropicProvider::class, GeminiProvider::class] as $class) {
+        foreach ([AnthropicProvider::class, GeminiProvider::class, OpenAiCompatibleProvider::class] as $class) {
             foreach (['x-api-key: ' . self::KEY, '{"x-api-key":"' . self::KEY . '"}'] as $page) {
                 $reply = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(200, $page)))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
                 $answers[] = [$reply->success, $reply->failure, $reply->content, $reply->error];
@@ -416,6 +443,8 @@ final class ConnectedProvidersTest extends TestCase
             [false, LlmFailure::Malformed, '', 'Invalid response structure from Claude'],
             [false, LlmFailure::Malformed, '', 'Invalid response structure from Gemini'],
             [false, LlmFailure::Malformed, '', 'Gemini returned no content (finishReason: unknown)'],
+            [false, LlmFailure::Malformed, '', 'Invalid response structure: this is no answer of the OpenAI API'],
+            [false, LlmFailure::Malformed, '', 'Invalid response structure: this is no answer of the OpenAI API'],
         ], $answers);
     }
 

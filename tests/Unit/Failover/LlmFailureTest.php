@@ -55,6 +55,51 @@ final class LlmFailureTest extends TestCase
         self::assertSame(LlmFailure::NoCredit, LlmFailure::fromHttp(429, '', $body));
     }
 
+    /** The OpenAI API gives a spent balance, a cap and too many requests one status; its codes tell them apart. */
+    #[Test]
+    #[TestWith(['insufficient_quota', 'credit_balance_exhausted', LlmFailure::NoCredit])]
+    #[TestWith(['insufficient_quota', '', LlmFailure::NoCredit])]
+    #[TestWith(['', 'credit_balance_exhausted', LlmFailure::NoCredit])]
+    #[TestWith(['', 'project_spend_limit_exceeded', LlmFailure::NoCredit])]
+    #[TestWith(['', 'organization_usage_limit_exceeded', LlmFailure::NoCredit])]
+    #[TestWith(['requests', 'rate_limit_exceeded', LlmFailure::RateLimited])]
+    #[TestWith(['tokens', 'slow_down', LlmFailure::RateLimited])]
+    #[TestWith(['', 'insufficient_quota_of_this_minute', LlmFailure::RateLimited])]
+    public function a_429_of_the_openai_api_is_read_by_its_code(string $type, string $code, LlmFailure $expected): void
+    {
+        $body = (string) json_encode(['error' => ['message' => 'You exceeded your current quota, please check your plan and billing details.', 'type' => $type, 'param' => null, 'code' => $code]]);
+
+        self::assertSame($expected, LlmFailure::fromHttp(429, '', $body));
+    }
+
+    /** A code somebody wrote in a message, which the error quotes, is no code of the service's: it set the model aside for everybody. */
+    #[Test]
+    #[TestWith(['Too many requests. Your input: what does insufficient_quota mean?'])]
+    #[TestWith(['Too many requests. Your input: {"code":"insufficient_quota","type":"credit_balance_exhausted"}'])]
+    public function a_code_that_is_only_quoted_is_no_code(string $said): void
+    {
+        $body = (string) json_encode(['error' => ['message' => $said, 'type' => 'requests', 'code' => 'rate_limit_exceeded']]);
+
+        self::assertSame(LlmFailure::RateLimited, LlmFailure::fromHttp(429, '', $body));
+    }
+
+    /** What one person wrote was turned away. Read as a refused key, it set the model aside for everybody. */
+    #[Test]
+    public function a_flagged_message_is_a_refusal_and_not_a_wrong_key(): void
+    {
+        $flagged = '{"error":{"code":403,"message":"The input was flagged","metadata":{"reasons":["violence"],"flagged_input":"…","provider_name":"One","model_slug":"org/one"}}}';
+
+        self::assertSame(
+            [LlmFailure::Refused, LlmFailure::Refused, LlmFailure::Unauthorized, LlmFailure::Unauthorized],
+            [
+                LlmFailure::fromHttp(403, '', $flagged),
+                LlmFailure::fromHttp(403, '', '{"error":{"code":403,"message":"No","metadata":{"error_type":"content_policy_violation"}}}'),
+                LlmFailure::fromHttp(403, '', '{"error":{"code":403,"message":"Your key may not do that"}}'),
+                LlmFailure::fromHttp(403),
+            ],
+        );
+    }
+
     #[Test]
     public function only_what_will_repeat_sets_a_model_aside(): void
     {

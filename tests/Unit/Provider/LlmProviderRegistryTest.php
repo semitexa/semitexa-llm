@@ -47,10 +47,11 @@ final class LlmProviderRegistryTest extends TestCase
     public function the_providers_of_this_package_are_declared_under_the_names_they_had(): void
     {
         $registry = new LlmProviderRegistry();
-        $own = array_column(LlmBackend::cases(), 'value');
-        sort($own);
+        $had = array_column(LlmBackend::cases(), 'value');
+        sort($had);
+        $own = ['anthropic', 'gemini', 'local', 'openai_compatible', 'remote_ollama'];
 
-        self::assertSame(['anthropic', 'gemini', 'local', 'remote_ollama'], $own);
+        self::assertSame(['anthropic', 'gemini', 'local', 'remote_ollama'], $had);
         self::assertSame($own, array_values(array_intersect($registry->names(), $own)));
         self::assertSame([], $registry->faults());
     }
