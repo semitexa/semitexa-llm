@@ -185,6 +185,11 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
 
     public function complete(LlmRequest $request): LlmResponse
     {
+        return ProviderHttp::errorWithoutKey($this->answer($request), $this->key());
+    }
+
+    private function answer(LlmRequest $request): LlmResponse
+    {
         if ($this->key() === '') {
             return new LlmResponse(
                 content: '',
@@ -478,7 +483,7 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
         $type = $error['type'] ?? null;
         $message = $error['message'] ?? null;
         if (is_string($type) && is_string($message)) {
-            return ': ' . ProviderHttp::withoutKey("{$type}: {$message}", $this->key());
+            return ": {$type}: {$message}";
         }
 
         return ': ' . substr(ProviderHttp::withoutKey($response, $this->key()), 0, 300);

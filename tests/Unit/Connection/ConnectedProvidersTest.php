@@ -215,6 +215,23 @@ final class ConnectedProvidersTest extends TestCase
         self::assertSame(['made-up-key-one', 'made-up-key-two', self::KEY_OF_SETTINGS], array_map(static fn (HttpRequest $r): ?string => $r->header('x-goog-api-key'), $made));
     }
 
+    /** The name of a cached prefix is kept where every worker reads it: one with the key in it is not taken, and the request goes out whole. */
+    #[Test]
+    public function a_cached_prefix_named_with_the_key_is_not_kept(): void
+    {
+        $http = (new FakeHttpClient())->queue(
+            HttpResponse::make(200, '{"name":"cachedContents/' . self::KEY . '"}'),
+            HttpResponse::make(200, self::ANSWERS[GeminiProvider::class][0]),
+        );
+        $reply = $this->provider(GeminiProvider::class, $http)->withConnection($this->connection(GeminiProvider::class))->complete(new LlmRequest('a system prompt long enough to be cached', 'hi'));
+
+        self::assertSame(['hi', []], [$reply->content, (new \ReflectionProperty(GeminiProvider::class, 'cachedPrefixes'))->getValue()]);
+        self::assertSame(
+            ['/cachedContents' => ['model', 'systemInstruction', 'ttl'], '/models/one:generateContent' => ['contents', 'systemInstruction']],
+            array_column(array_map(static fn (HttpRequest $r): array => [str_replace('https://models.test/api', '', $r->url), array_keys((array) json_decode($r->body, true))], $http->recorded()), 1, 0),
+        );
+    }
+
     /** What the settings' own provider has cached stays its own after an update: the same name as before. */
     #[Test]
     public function the_settings_prefix_is_named_as_before(): void
@@ -252,6 +269,28 @@ final class ConnectedProvidersTest extends TestCase
         $reply = $this->provider(AnthropicProvider::class, (new FakeHttpClient())->queue($refusal))->withConnection($this->connection(AnthropicProvider::class))->complete(new LlmRequest('', 'hi'));
 
         self::assertSame('HTTP 400: authentication_error: invalid x-api-key: [key]', $reply->error);
+    }
+
+    /**
+     * A provider refuses with a good status as well, and says why in a word of its own.
+     *
+     * @param class-string<LlmProviderInterface&SupportsConnectionsInterface> $class
+     */
+    #[Test]
+    #[TestWith([GeminiProvider::class, '{"promptFeedback":{"blockReason":"%s"}}', 'Prompt blocked by Gemini: [key]', LlmFailure::Refused])]
+    #[TestWith([GeminiProvider::class, '{"candidates":[{"finishReason":"%s"}]}', 'Gemini returned no content (finishReason: [key])', LlmFailure::Malformed])]
+    #[TestWith([AnthropicProvider::class, '{"content":[],"stop_reason":"refusal","stop_details":{"category":"%s"}}', 'Claude declined the request (refusal: [key])', LlmFailure::Refused])]
+    #[TestWith([AnthropicProvider::class, '{"content":[],"stop_reason":"%s"}', 'Claude returned no content (stop_reason: [key])', LlmFailure::Malformed])]
+    public function a_failure_with_a_good_status_is_without_the_key(string $class, string $answer, string $error, LlmFailure $failure): void
+    {
+        $provider = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(200, sprintf($answer, self::KEY)), HttpResponse::make(200, sprintf($answer, self::KEY_OF_SETTINGS))));
+
+        foreach ([$provider->withConnection($this->connection($class)), $provider] as $asked) {
+            $reply = $asked->complete(new LlmRequest('', 'hi'));
+
+            self::assertSame([false, '', null, $error, $failure], [$reply->success, $reply->content, $reply->toolCall, $reply->error, $reply->failure]);
+            self::assertGreaterThan(0.0, $reply->latencyMs);
+        }
     }
 
     /** Only the beginning of an answer is quoted: a key over the edge would leave a part of itself there. */

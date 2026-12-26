@@ -129,7 +129,9 @@ final class LlmProviderResolver
     /**
      * Whether its provider takes $connection, stored or not yet: the key, and
      * each of the models. Null when it does. One free request for a model; what
-     * is left on the account a provider tells only of a real call.
+     * is left on the account a provider tells only of a real call. The question
+     * itself takes the key to the connection's address: whoever lets a person
+     * name one decides first whether the key may go there.
      */
     public function check(LlmConnection $connection): ?LlmConnectionRefusal
     {
@@ -187,7 +189,8 @@ final class LlmProviderResolver
      * bound override's choice, else `LLM_ROUTE_<NAME>`, else the one in use and
      * LLM_FALLBACK. Read it once per conversation turn and build both phases
      * from it (fromMembers()), so a setting changed mid-turn cannot split one
-     * turn across two sets of models.
+     * turn across two sets of models. A stored connection is read by each call
+     * all the same: one that is changed or taken away is not used once more.
      *
      * @return list<string> `<backend>` or `<backend>:<model>`
      */

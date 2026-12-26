@@ -10,6 +10,7 @@ use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\RetryPolicy;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmResponse;
 
 /**
  * The one HTTP exchange every provider makes, over the framework's client:
@@ -98,6 +99,22 @@ final class ProviderHttp
     {
         // As JSON writes it first: a key that ends in a backslash is the beginning of its own JSON form.
         return $key === '' ? $text : str_replace([substr((string) json_encode($key), 1, -1), $key], '[key]', $text);
+    }
+
+    /**
+     * An answer as complete() gives it out. A failure may be told in words of the provider's, whatever the status
+     * was: this is their one way out, so that no error has to think of the key. Only one that is cut short does,
+     * before the cut. What a model said is given as it is.
+     */
+    public static function errorWithoutKey(LlmResponse $response, #[\SensitiveParameter] string $key): LlmResponse
+    {
+        return $response->success ? $response : new LlmResponse(
+            content: '',
+            success: false,
+            error: self::withoutKey((string) $response->error, $key),
+            latencyMs: $response->latencyMs,
+            failure: $response->failure,
+        );
     }
 
     /**

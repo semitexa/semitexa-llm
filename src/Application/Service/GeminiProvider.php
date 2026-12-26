@@ -228,6 +228,11 @@ final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsI
 
     public function complete(LlmRequest $request): LlmResponse
     {
+        return ProviderHttp::errorWithoutKey($this->answer($request), $this->key());
+    }
+
+    private function answer(LlmRequest $request): LlmResponse
+    {
         if ($this->key() === '') {
             return new LlmResponse(
                 content: '',
@@ -488,7 +493,8 @@ final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsI
         $decoded = $answer['status'] === 200 ? json_decode($answer['body'], true) : null;
         $name = is_array($decoded) && isset($decoded['name']) && is_string($decoded['name']) ? $decoded['name'] : null;
 
-        if ($name === null) {
+        // Kept where every worker reads it, and long after the connection has another key: not with the key in it.
+        if ($name === null || ProviderHttp::withoutKey($name, $this->key()) !== $name) {
             self::$cacheRefusals[$fingerprint] = $now + self::CACHE_REFUSAL_BACKOFF_S;
 
             return null;
