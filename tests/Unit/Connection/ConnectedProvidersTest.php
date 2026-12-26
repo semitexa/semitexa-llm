@@ -16,6 +16,7 @@ use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
@@ -259,6 +260,64 @@ final class ConnectedProvidersTest extends TestCase
                 self::assertSame($expected, $reply->error);
             }
         }
+    }
+
+    /** Services show the ends of a key they refuse. The other words stay: they say what is wrong with it. */
+    #[Test]
+    #[TestWith(['Incorrect API key provided: made-up-****************tion. It expired.', 'Incorrect API key provided: [key]. It expired.'])]
+    #[TestWith(['Received API Key = ma...tion, Key Hash = 0', 'Received API Key = [key], Key Hash = 0'])]
+    #[TestWith(['Your api key: ****tion is invalid', 'Your api key: [key] is invalid'])]
+    #[TestWith(['made-up…: no such key; "•••on" neither', '[key]: no such key; "[key]" neither'])]
+    #[TestWith(['The keys XXXXXXXXXXXXtion and made-up-key-xxxx differ', 'The keys [key] and [key] differ'])]
+    #[TestWith(['Wait... or see m...n, ** and a...onnection', 'Wait... or see m...n, ** and a[key]'])]
+    #[TestWith(['Ask for ma*on or ma..on: made...', 'Ask for ma*on or ma..on: [key]'])]
+    #[TestWith(['No key made-u...tion; key ending in "tion", ends with tion, last 4: tion. It ends with a line', 'No key [key]; key [key]", [key], [key]. It ends with a line'])]
+    #[TestWith(['Key ending in ...tion, ends with: …tion, last 4 **** tion', 'Key [key], [key], [key]'])]
+    #[TestWith(['It is not m...n', 'It is not m...n'])]
+    public function a_provider_that_shows_the_ends_of_the_key_does_not_bring_them_into_the_error(string $said, string $expected): void
+    {
+        $body = static fn (string $message): string => (string) json_encode(['error' => ['type' => 'authentication_error', 'message' => $message]]);
+        foreach ([GeminiProvider::class => $body($expected), AnthropicProvider::class => 'authentication_error: ' . $expected] as $class => $error) {
+            $reply = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(401, $body($said))))->withConnection($this->connection($class))->complete(new LlmRequest('', 'hi'));
+
+            self::assertSame(['HTTP 401: ' . $error, LlmFailure::Unauthorized], [$reply->error, $reply->failure]);
+        }
+    }
+
+    /** A key with a sign that JSON writes otherwise is looked for in both forms, whole ones first: "up-" begins this one too. */
+    #[Test]
+    #[TestWith(['No such key: up-made/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up-made\\/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up-made/u...e/up-, or up-made\\/u...e\\/up-', 'No such key: [key], or [key]'])]
+    public function a_key_is_found_as_it_is_and_as_json_writes_it(string $said, string $expected): void
+    {
+        self::assertSame($expected, ProviderHttp::withoutKey($said, 'up-made/up-'));
+    }
+
+    #[Test]
+    public function what_cannot_be_searched_for_the_key_is_not_repeated(): void
+    {
+        self::assertSame('No [key]', ProviderHttp::withoutKey('No made-' . str_repeat('•', 100_000) . 'tion', self::KEY));
+
+        $before = (string) ini_set('pcre.backtrack_limit', '1');
+        try {
+            self::assertSame('[not repeated: it could not be searched for the key]', ProviderHttp::withoutKey('No made-...tion', self::KEY));
+            self::assertSame('No made-...tion', ProviderHttp::withoutKey('No made-...tion', ''), 'a server without a key has nothing to hide');
+        } finally {
+            ini_set('pcre.backtrack_limit', $before);
+        }
+    }
+
+    /** An answer can be a whole page: a worker that looks for the key in it serves nobody meanwhile. */
+    #[Test]
+    public function a_long_page_is_searched_for_the_ends_of_the_key_in_no_time(): void
+    {
+        $page = str_repeat('const all = [...first, ...second]; /** all of it **/ ', 20_000) . str_repeat('sk ', 600_000);
+        $began = hrtime(true);
+
+        // Some fifty times what it takes. Trying each length of the key at each such place took minutes.
+        self::assertSame($page . '[key]', ProviderHttp::withoutKey($page . 'sk-...wxyz', 'sk-' . str_repeat('aB3', 330) . 'wxyz'));
+        self::assertLessThan(5.0, (hrtime(true) - $began) / 1e9);
     }
 
     /** Nor are an error's own words, which are quoted apart from the rest. */

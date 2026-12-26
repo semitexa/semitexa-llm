@@ -27,7 +27,7 @@ final class ProviderHttp
      *         status 0 with `error` and `failure` set when no HTTP answer came; `body` is all that came, to be read:
      *         what is quoted of it goes through withoutKey()
      */
-    public static function post(HttpClientInterface $http, string $url, array $headers, string $payload, int $timeout, int $connectTimeout, int $retries): array
+    public static function post(HttpClientInterface $http, string $url, #[\SensitiveParameter] array $headers, string $payload, int $timeout, int $connectTimeout, int $retries): array
     {
         return self::send($http, 'POST', $url, $headers + ['Content-Type' => 'application/json'], $payload, $timeout, $connectTimeout, $retries);
     }
@@ -36,7 +36,7 @@ final class ProviderHttp
      * @param array<string, string> $headers
      * @return array{status: int, body: string, error: string, failure: ?LlmFailure}
      */
-    public static function get(HttpClientInterface $http, string $url, array $headers, int $timeout, int $connectTimeout): array
+    public static function get(HttpClientInterface $http, string $url, #[\SensitiveParameter] array $headers, int $timeout, int $connectTimeout): array
     {
         return self::send($http, 'GET', $url, $headers, null, $timeout, $connectTimeout, 0);
     }
@@ -49,7 +49,7 @@ final class ProviderHttp
      * @param string $field what the provider's own answer has: another server may answer 200 at that address too
      * @return array{failure: ?LlmFailure, answer: array<array-key, mixed>} failure null = yes, and $field is in the answer
      */
-    public static function probe(HttpClientInterface $http, string $url, array $headers, string $field): array
+    public static function probe(HttpClientInterface $http, string $url, #[\SensitiveParameter] array $headers, string $field): array
     {
         $answer = self::get($http, $url, $headers, timeout: 5, connectTimeout: 3);
         if ($answer['status'] !== 200) {
@@ -66,7 +66,7 @@ final class ProviderHttp
      * @param array<string, string> $headers
      * @return array{status: int, body: string, error: string, failure: ?LlmFailure}
      */
-    private static function send(HttpClientInterface $http, string $method, string $url, array $headers, ?string $payload, int $timeout, int $connectTimeout, int $retries): array
+    private static function send(HttpClientInterface $http, string $method, string $url, #[\SensitiveParameter] array $headers, ?string $payload, int $timeout, int $connectTimeout, int $retries): array
     {
         try {
             // A header value with a line break or NUL (a key read with a
@@ -92,13 +92,52 @@ final class ProviderHttp
 
     /**
      * Text of an answer as an error, the log or the chat may quote it: whoever gave the answer may have quoted the
-     * key in it. Only for what is shown, and before it is cut: what an answer says is read from all of it, for a key
-     * may be a part of the very words it is read by.
+     * key in it, whole or with its middle hidden. Only for what is shown, and before it is cut: what an answer says is
+     * read from all of it, for a key may be a part of the very words it is read by.
      */
     public static function withoutKey(string $text, #[\SensitiveParameter] string $key): string
     {
+        if ($key === '') {
+            return $text;
+        }
         // As JSON writes it first: a key that ends in a backslash is the beginning of its own JSON form.
-        return $key === '' ? $text : str_replace([substr((string) json_encode($key), 1, -1), $key], '[key]', $text);
+        $written = array_unique([substr((string) json_encode($key), 1, -1), $key]);
+        $text = str_replace($written, '[key]', $text);
+
+        // Services name a key they refuse by its ends (sk-...wxyz, sk-ab****wxyz): these are a part of it all the same.
+        // Every second part is what stands for the rest of it, also as JSON writes that, or words that say so ("ending in ...wxyz").
+        $parts = preg_split('/(\*{2,}|\.{3,}|[xX]{4,}|(?:•|…|\\\\u202[26])++|(?:ending in|ends with|last \d+)(?:\\\\u202[26]|\W)++)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return '[not repeated: it could not be searched for the key]';
+        }
+        for ($at = 1; $at < count($parts); $at += 2) {
+            [$before, $after, $head, $tail] = [$parts[$at - 1], $parts[$at + 1], 0, 0];
+            foreach ($written as $form) {
+                $head = max($head, self::overlap($before, $form));
+                $tail = max($tail, self::overlap($form, $after));
+            }
+            if ($head + $tail > 0) {
+                [$parts[$at - 1], $parts[$at], $parts[$at + 1]] = [substr($before, 0, strlen($before) - $head), '[key]', substr($after, $tail)];
+            }
+        }
+
+        return implode('', $parts);
+    }
+
+    /**
+     * How many letters at the end of the one are the first letters of the other. One alone fits too many words to say
+     * anything. In steps of what is found, not of a letter: an answer can be a whole page with a thousand such places.
+     */
+    private static function overlap(#[\SensitiveParameter] string $one, #[\SensitiveParameter] string $other): int
+    {
+        $from = max(0, strlen($one) - strlen($other)) - 1;
+        while (strlen($other) > 1 && ($from = strpos($one, substr($other, 0, 2), $from + 1)) !== false) {
+            if (str_starts_with($other, substr($one, $from))) {
+                return strlen($one) - $from;
+            }
+        }
+
+        return 0;
     }
 
     /**
