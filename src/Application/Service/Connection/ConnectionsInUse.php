@@ -57,6 +57,14 @@ final readonly class ConnectionsInUse
         return $this->connections !== [] && ($this->connections[0]->owner !== null || $this->kind() === null);
     }
 
+    /** Whom route $name asks first because the one in use has a model of its own for it: `<kind>:<model>`; null when it has none. */
+    public function memberFor(string $name): ?string
+    {
+        $model = $this->connections === [] ? null : $this->connections[0]->routes[$name] ?? null;
+
+        return $model === null || $this->kind() === null ? null : $this->kind() . ':' . $model;
+    }
+
     /** The kind of the one in use; null when there is none, or it is of a kind nobody here can be asked for. */
     public function kind(): ?string
     {

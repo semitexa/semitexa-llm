@@ -146,9 +146,10 @@ final class LlmProviderResolver
 
     /**
      * The models of route `$name`, best first, as one provider: the bound
-     * LlmRouteOverrideInterface's choice, else `LLM_ROUTE_<NAME>`
-     * (`anthropic:claude-opus-5-5,gemini`), else the one in use and the
-     * LLM_FALLBACK reserves.
+     * LlmRouteOverrideInterface's choice, else the model the stored connection
+     * in use has for this route, else `LLM_ROUTE_<NAME>`
+     * (`anthropic:claude-opus-5-5,gemini`), else the one in use. Where no
+     * list of members was given, the LLM_FALLBACK reserves stand behind it.
      */
     public function route(string $name): LlmProviderInterface
     {
@@ -184,8 +185,9 @@ final class LlmProviderResolver
 
     /**
      * The members of route `$name` as configured right now, best first: the
-     * bound override's choice, else `LLM_ROUTE_<NAME>`, else the one in use and
-     * LLM_FALLBACK. Read it once per conversation turn and build both phases
+     * bound override's choice, else the stored connection's own model for it,
+     * else `LLM_ROUTE_<NAME>`, else the one in use; with LLM_FALLBACK behind
+     * where nobody gave a list. Read it once per conversation turn and build both phases
      * from it (fromMembers()), so a setting changed mid-turn cannot split one
      * turn across two sets of models. A stored connection is read by each call
      * all the same: one that is changed or taken away is not used once more.
@@ -200,6 +202,11 @@ final class LlmProviderResolver
     /** @return list<string> */
     private function specsOf(string $name, ConnectionsInUse $connections): array
     {
+        $own = $connections->memberFor($name);
+        if ($connections->serveAlone()) {
+            // The settings and the override are the platform's: they say nothing of a site's own connection.
+            return array_filter([$own ?? $connections->kind()]);
+        }
         $specs = null;
         if (isset($this->routeOverride)) {
             try {
@@ -215,11 +222,11 @@ final class LlmProviderResolver
         }
         $unknown = [];
         if ($specs === null || $this->parse($specs, $unknown) === []) {
-            $env = trim((string) Environment::getEnvValue('LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $name)), ''));
+            $env = $own !== null ? '' : trim((string) Environment::getEnvValue('LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $name)), ''));
             $specs = $env !== '' ? explode(',', $env) : [];
         }
         if ($this->parse($specs, $unknown) === []) {
-            $specs = [$connections->kind() ?? $this->registry()->ofSettings(), ...explode(',', (string) Environment::getEnvValue('LLM_FALLBACK', ''))];
+            $specs = [$own ?? $connections->kind() ?? $this->registry()->ofSettings(), ...explode(',', (string) Environment::getEnvValue('LLM_FALLBACK', ''))];
         }
 
         $members = $this->parse($specs, $unknown);
@@ -255,10 +262,13 @@ final class LlmProviderResolver
         if ($this->override !== null) {
             return $this->override;
         }
-        if ($connections->serveAlone()) {
-            return $decider ? $this->decider(null, null, $connections) : $this->single(null, $connections);
-        }
         $members = $this->parse($specs);
+        if ($connections->serveAlone()) {
+            // Of the members only a model of this connection's kind counts, and only if the connection has it (withModel()).
+            $model = ($members[0][0] ?? null) === $connections->kind() ? $members[0][1] ?? null : null;
+
+            return $decider ? $this->decider(null, $model, $connections) : self::switched($this->single(null, $connections), $model);
+        }
         if ($members === []) {
             $members = [[$connections->kind() ?? $this->registry()->ofSettings(), null]];
         }

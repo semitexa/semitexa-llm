@@ -19,6 +19,9 @@ final readonly class LlmConnection
     /** @var non-empty-list<string> all it may be asked for; the first one, unless a caller names another */
     public array $models;
 
+    /** @var array<string, string> route => the one of $models that serves it; a route that is not here is served by the first */
+    public array $routes;
+
     private ?\SensitiveParameterValue $key;
 
     /**
@@ -29,6 +32,7 @@ final readonly class LlmConnection
      * @param string|null $key null = none, or one that cannot be opened: a provider that needs a key refuses then
      * @param string|null $owner the site it belongs to; null = the platform, for each site without one of its own
      * @param string $revision another one after each change, so that nothing remembered of the old key is held against the new
+     * @param array<string, string> $routes the model for what asks by a route (LlmProviderResolver::route()); one that is not among $models is left out
      * @throws \InvalidArgumentException when it names no model
      */
     public function __construct(
@@ -41,11 +45,13 @@ final readonly class LlmConnection
         ?string $key = null,
         public ?string $owner = null,
         public string $revision = '',
+        array $routes = [],
     ) {
         if ($models === []) {
             throw new \InvalidArgumentException('A connection to a model provider names at least one model.');
         }
         $this->models = $models;
+        $this->routes = array_filter($routes, static fn (string $model): bool => in_array($model, $models, true));
         $this->key = $key === null ? null : new \SensitiveParameterValue($key);
     }
 

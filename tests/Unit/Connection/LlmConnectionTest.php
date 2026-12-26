@@ -20,6 +20,15 @@ final class LlmConnectionTest extends TestCase
         self::assertSame([self::KEY, '', ''], [$this->connection(self::KEY)->key(), $this->connection('')->key(), $this->connection(null)->key()]);
     }
 
+    /** A model that was taken off the list serves no route either: the first one does then. */
+    #[Test]
+    public function a_route_has_none_but_a_model_of_the_connection(): void
+    {
+        $connection = new LlmConnection('c1', 'gemini', 'Main', ['large', 'small'], routes: ['seo' => 'gone', 'chat' => 'small']);
+
+        self::assertSame(['chat' => 'small'], $connection->routes);
+    }
+
     /** @return iterable<string, array{\Closure(LlmConnection): string}> */
     public static function printers(): iterable
     {

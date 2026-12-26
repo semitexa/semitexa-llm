@@ -34,7 +34,7 @@ The planner, skills, personas and conversations are now `semitexa/assistant` (`S
 
 `openai_compatible` is any service that speaks the Chat Completions API: the address is what stands before `/chat/completions`, e.g. `https://openrouter.ai/api/v1`, `https://api.mistral.ai/v1`, or `http://localhost:8000/v1` for a vLLM of one's own. What it sends is what all of them take: the messages, the tools, and a cap (`max_tokens`) when the caller sets one. OpenAI itself is not among them: its reasoning models refuse `max_tokens`.
 
-`LLM_DECIDER_MODEL` (optional) routes silent classification and tool-picking to a cheaper model on the same provider. It applies to the `LLM_BACKEND` provider only; `LLM_DECIDER_MODEL_<BACKEND>` (e.g. `LLM_DECIDER_MODEL_ANTHROPIC=claude-haiku-5-5`) sets it for one provider and wins over the plain key. Only providers that can switch model honour it; on the Ollama backends it is ignored.
+`LLM_DECIDER_MODEL` (optional) routes silent classification and tool-picking to a cheaper model on the same provider. It applies to the `LLM_BACKEND` provider only; `LLM_DECIDER_MODEL_<BACKEND>` (e.g. `LLM_DECIDER_MODEL_ANTHROPIC=claude-haiku-5-5`) sets it for one provider and wins over the plain key. Only providers that can switch model honour it. An Ollama backend of `.env` ignores it; behind a stored connection a remote one switches among that connection's models.
 
 Tool declarations are written once, in the Gemini dialect (`parameters` with `OBJECT`/`STRING`… types); for Anthropic and the OpenAI API they are translated to JSON Schema. `supportsTools()` says whether a backend takes them.
 
@@ -52,6 +52,7 @@ A site with a connection of its own is served by it alone, on every route and fo
 
 - `$resolver->check($connection)` asks the provider about the key and each of the models before a connection is kept: null, or an `LlmConnectionRefusal` with the kind of refusal. One request for a model: a free one to Gemini, Anthropic and Ollama, which cannot tell what is left on the account; one short question to an OpenAI-compatible service, where a free one says nothing of the key.
 - `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`, `openai_compatible` and those other packages add. A connection to a kind no installed package has fails each call and says so.
+- A route can have a model of its own (`LlmConnection::$routes`, route => one of the connection's models): `route('seo')` then asks that model through the same connection, whatever `LLM_ROUTE_SEO` says; every other route, and `provider()`, ask the first. A class that asks by a route says so with `#[AsksLlmRoute('seo', title: 'Texts for search engines')]`; `LlmRoutes::titles()` lists what a model can be chosen for.
 - The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any failure that quotes it, also where a service shows only its ends (`sk-...wxyz`).
 - What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
 
