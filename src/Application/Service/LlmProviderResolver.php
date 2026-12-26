@@ -18,6 +18,7 @@ use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
+use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmConnection;
@@ -121,16 +122,20 @@ final class LlmProviderResolver
 
     /**
      * Whether its provider takes $connection, stored or not yet: the key, and
-     * each of the models. Null when it does. One free request for a model; what
-     * is left on the account a provider tells only of a real call. The question
-     * itself takes the key to the connection's address: whoever lets a person
-     * name one decides first whether the key may go there.
+     * each of the models. Null when it does. One request for a model, a free
+     * one where that is an answer; a free one does not tell what is left on the
+     * account. The question itself takes the key to the connection's address:
+     * whoever lets a person name one decides first whether the key may go there.
      */
     public function check(LlmConnection $connection): ?LlmConnectionRefusal
     {
         $provider = $this->at($connection);
         foreach ($connection->models as $model) {
-            $failure = $provider instanceof SupportsConnectionsInterface ? $provider->refusal($model) : LlmFailure::Unconfigured;
+            $failure = match (true) {
+                $provider instanceof TriesModelsInterface => $provider->trial($model),
+                $provider instanceof SupportsConnectionsInterface => $provider->refusal($model),
+                default => LlmFailure::Unconfigured,
+            };
             if ($failure !== null) {
                 return new LlmConnectionRefusal($model, $failure);
             }

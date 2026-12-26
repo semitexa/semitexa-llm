@@ -21,8 +21,10 @@ interface SupportsConnectionsInterface
 
     /**
      * Why it would not serve $model, or the model it is on; null when it does.
-     * One free request: nothing is generated. What is left on the account a
-     * provider tells only of a real call.
+     * Free and quick, as it may be asked before every call: nothing is
+     * generated. What a free question cannot tell of the key or the model, a
+     * provider finds out in {@see TriesModelsInterface::trial()}. What is left
+     * on the account it tells only of a real call.
      */
     public function refusal(?string $model = null): ?LlmFailure;
 }

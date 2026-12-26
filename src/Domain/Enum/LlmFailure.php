@@ -78,8 +78,9 @@ enum LlmFailure: string
         }
         if ($status === 429) {
             return match (true) {
-                // Gemini, over a reached spending cap or a spent prepayment: only the account's owner ends that.
-                preg_match('/spending cap|credits are depleted/i', $body) === 1 => self::NoCredit,
+                // Gemini, over a reached spending cap or a spent prepayment, and the codes of the OpenAI API for the same:
+                // only the account's owner ends that.
+                preg_match('/spending cap|credits are depleted|insufficient_quota|credit_balance_exhausted|_(?:spend|usage)_limit_exceeded/i', $body) === 1 => self::NoCredit,
                 // Gemini names the quota it hit; a per-day one will not reset in a minute.
                 preg_match('/PerDay|per_day|daily/i', $body) === 1 => self::QuotaExhausted,
                 default => self::RateLimited,
@@ -109,7 +110,7 @@ enum LlmFailure: string
         };
     }
 
-    /** A 400 or 403 by the API's own error fields: Anthropic `error.type`/`message`, Gemini `error.status`/`details[].reason`. */
+    /** A 400 or 403 by the API's own error fields: Anthropic `error.type`/`message`, Gemini `error.status`/`details[].reason`, OpenRouter `error.metadata`. */
     private static function fromErrorBody(int $status, string $body): self
     {
         $decoded = json_decode($body, true);
@@ -129,6 +130,8 @@ enum LlmFailure: string
             $state === 'PERMISSION_DENIED', $type === 'permission_error' => self::Unauthorized,
             // Anthropic answers an empty balance and a reached spend cap with 400.
             str_contains($message, 'credit balance'), str_contains($message, 'usage limits') => self::NoCredit,
+            // OpenRouter, over what somebody wrote: read as a refused key, one flagged message set the model aside for everybody.
+            preg_match('/"(?:flagged_input|content_policy_violation)"/', $body) === 1 => self::Refused,
             $status === 403 => self::Unauthorized,
             // Gemini: billing not enabled, a region not served — every call
             // fails the same way until someone changes the account.

@@ -10,7 +10,9 @@ use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
+use Semitexa\Llm\Application\Service\Http\ChatTurns;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Application\Service\Http\ToolSchema;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
@@ -29,16 +31,14 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * The API key comes from the Claude Console (https://platform.claude.com).
  *
  * Wire shape: the system prompt is a top-level `system` array of text blocks,
- * turns live under `messages[]` with roles `user`/`assistant` and the first one
- * must be `user`, and the answer is the `text` blocks of `content[]`. A tool call
+ * turns live under `messages[]` with roles `user`/`assistant` ({@see ChatTurns}),
+ * and the answer is the `text` blocks of `content[]`. A tool call
  * comes back as a `tool_use` block whose `input` is the arguments object. This
  * class is the only place that knowledge lives — the rest of the module speaks
  * `LlmRequest`/`LlmResponse`.
  *
- * TOOLS. Callers declare tools in the Gemini dialect the module grew up with
- * (`parameters` with upper-case OpenAPI types: OBJECT, STRING…). Claude wants a
- * JSON Schema `input_schema` with lower-case types, so the declarations are
- * translated here rather than asking every caller to write two schemas.
+ * TOOLS. Claude wants a JSON Schema as `input_schema`; callers declare tools in
+ * another dialect, see {@see ToolSchema}.
  *
  * THINKING. Current Claude models think adaptively and some cannot switch it
  * off at all, so there is no "no thinking" request to send. `withLimits(...,
@@ -61,9 +61,6 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
     use UsesConnection;
 
     private const API_VERSION = '2023-06-01';
-
-    /** Stands in for the opening user turn when a history starts with the assistant. */
-    private const CONVERSATION_START = '[conversation start]';
 
     #[Config(env: 'ANTHROPIC_API_KEY', default: '')]
     protected string $apiKey;
@@ -260,7 +257,7 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
         $body = [
             'model' => $this->model,
             'max_tokens' => $this->maxTokens,
-            'messages' => $this->messages($request),
+            'messages' => ChatTurns::of($request),
             // Automatic breakpoint: caches the conversation up to the newest message.
             'cache_control' => ['type' => 'ephemeral'],
         ];
@@ -288,109 +285,14 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
     }
 
     /**
-     * History + the new message as Messages API turns. Claude rejects empty text
-     * blocks and a conversation that opens with the assistant, while callers'
-     * histories may hold both (a greeting the assistant sent first, a blank turn),
-     * so empty turns are dropped, same-role neighbours are joined, and an opening
-     * assistant turn gets a placeholder user turn in front of it. A blank new
-     * message after an assistant turn would leave the assistant last, which Claude
-     * reads as a prefill — refused with a 400 by the models that no longer take
-     * one — so a placeholder user turn closes the conversation too.
-     *
-     * @return list<array{role: string, content: string}>
-     */
-    private function messages(LlmRequest $request): array
-    {
-        $turns = [];
-        foreach ($request->history as $entry) {
-            $role = ($entry['role'] === 'assistant' || $entry['role'] === 'model') ? 'assistant' : 'user';
-            $turns[] = ['role' => $role, 'content' => $entry['content']];
-        }
-        $turns[] = ['role' => 'user', 'content' => $request->userMessage];
-
-        /** @var list<array{role: string, content: string}> $messages */
-        $messages = [];
-        foreach ($turns as $turn) {
-            $text = trim($turn['content']);
-            if ($text === '') {
-                continue;
-            }
-            $last = array_key_last($messages);
-            if ($last !== null && $messages[$last]['role'] === $turn['role']) {
-                $messages[$last]['content'] .= "\n\n" . $text;
-                continue;
-            }
-            $messages[] = ['role' => $turn['role'], 'content' => $text];
-        }
-
-        if ($messages === [] || $messages[0]['role'] !== 'user') {
-            array_unshift($messages, ['role' => 'user', 'content' => self::CONVERSATION_START]);
-        }
-        if ($messages[array_key_last($messages)]['role'] !== 'user') {
-            $messages[] = ['role' => 'user', 'content' => self::CONVERSATION_START];
-        }
-
-        return $messages;
-    }
-
-    /**
-     * One declaration in the module's (Gemini) dialect as a Claude tool.
-     *
      * @param array<array-key, mixed> $declaration
      * @return array{name: mixed, description: string, input_schema: array<array-key, mixed>}
      */
     private static function tool(array $declaration): array
     {
-        $schema = is_array($declaration['parameters'] ?? null) ? self::schema($declaration['parameters']) : [];
-        // The root must be an object schema, even for a tool that takes nothing.
-        $schema['type'] = 'object';
-        $schema['properties'] ??= new \stdClass();
+        ['name' => $name, 'description' => $description, 'schema' => $schema] = ToolSchema::of($declaration);
 
-        return [
-            'name' => $declaration['name'] ?? '',
-            'description' => is_string($declaration['description'] ?? null) ? $declaration['description'] : '',
-            'input_schema' => $schema,
-        ];
-    }
-
-    /**
-     * Gemini/OpenAPI schema → JSON Schema: lower-case types, `nullable` as a
-     * union with null, and empty `properties` kept an object on the wire.
-     *
-     * @param array<array-key, mixed> $schema
-     * @return array<array-key, mixed>
-     */
-    private static function schema(array $schema): array
-    {
-        $out = [];
-        foreach ($schema as $key => $value) {
-            switch ($key) {
-                case 'type':
-                    $out['type'] = is_string($value) ? strtolower($value) : $value;
-                    break;
-                case 'properties':
-                    $props = [];
-                    foreach (is_array($value) ? $value : [] as $name => $sub) {
-                        $props[$name] = is_array($sub) ? self::schema($sub) : $sub;
-                    }
-                    $out['properties'] = $props === [] ? new \stdClass() : $props;
-                    break;
-                case 'items':
-                    $out['items'] = is_array($value) ? self::schema($value) : $value;
-                    break;
-                case 'nullable':
-                case 'propertyOrdering':
-                    break; // folded into `type` below / Gemini-only
-                default:
-                    $out[$key] = $value;
-            }
-        }
-
-        if (($schema['nullable'] ?? false) === true && isset($out['type']) && is_string($out['type'])) {
-            $out['type'] = [$out['type'], 'null'];
-        }
-
-        return $out;
+        return ['name' => $name, 'description' => $description, 'input_schema' => $schema];
     }
 
     private function decodeResponse(string $response, float $latencyMs): LlmResponse

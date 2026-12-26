@@ -1,6 +1,6 @@
 # Semitexa LLM
 
-Connects Semitexa to language models: a local Ollama, a remote Ollama, Google Gemini or Anthropic, with failover between them and a health record per provider.
+Connects Semitexa to language models: a local Ollama, a remote Ollama, Google Gemini, Anthropic or any service with the chat API of OpenAI, with failover between them and a health record per provider.
 
 ## Install
 
@@ -16,13 +16,13 @@ The planner, skills, personas and conversations are now `semitexa/assistant` (`S
 
 ## Key features
 
-- Providers: `LocalOllamaProvider`, `RemoteOllamaProvider`, `GeminiProvider`, `AnthropicProvider`, `ScriptedProvider` (tests), selected by `LlmProviderResolver`; another package adds one with `#[AsLlmProvider]`
+- Providers: `LocalOllamaProvider`, `RemoteOllamaProvider`, `GeminiProvider`, `AnthropicProvider`, `OpenAiCompatibleProvider`, `ScriptedProvider` (tests), selected by `LlmProviderResolver`; another package adds one with `#[AsLlmProvider]`
 - `FailoverProvider` and `LlmProviderHealth`: the next provider when one fails
 - Console: `prompt:eval` (send a prompt to the configured model)
 
 ## Configuration
 
-`LLM_BACKEND` selects the provider: `local` (default), `remote_ollama`, `gemini`, `anthropic`, or one another package adds. An unset or unknown value falls back to `local`; an unknown one (`Gemini` is one, the names are in lower case) is said in the log and by `bin/semitexa system:doctor`. Code that runs one feature on a different provider than the rest names it: `$resolver->provider(LlmBackend::Anthropic)`, or `$resolver->provider('acme')`.
+`LLM_BACKEND` selects the provider: `local` (default), `remote_ollama`, `gemini`, `anthropic`, `openai_compatible`, or one another package adds. An unset or unknown value falls back to `local`; an unknown one (`Gemini` is one, the names are in lower case) is said in the log and by `bin/semitexa system:doctor`. Code that runs one feature on a different provider than the rest names it: `$resolver->provider(LlmBackend::Anthropic)`, or `$resolver->provider('acme')`.
 
 | Backend | Keys (defaults) |
 |---|---|
@@ -30,10 +30,13 @@ The planner, skills, personas and conversations are now `semitexa/assistant` (`S
 | `remote_ollama` | `LLM_REMOTE_OLLAMA_URL` (required), `LLM_REMOTE_OLLAMA_MODEL` (`gemma4:e2b`), `LLM_REMOTE_OLLAMA_TIMEOUT` (120), `LLM_REMOTE_OLLAMA_RETRIES` (2), `LLM_REMOTE_OLLAMA_CONNECT_TIMEOUT` (5) |
 | `gemini` | `GEMINI_API_KEY` (a Gemini API key from Google AI Studio), `GEMINI_MODEL` (`gemini-2.5-flash`), `GEMINI_BASE_URL`, `GEMINI_TIMEOUT` (120), `GEMINI_RETRIES` (2), `GEMINI_CONNECT_TIMEOUT` (5), `GEMINI_CONTEXT_CACHE` (off) |
 | `anthropic` | `ANTHROPIC_API_KEY` (a Claude API key from the Claude Console), `ANTHROPIC_MODEL` (`claude-opus-5-5`), `ANTHROPIC_BASE_URL`, `ANTHROPIC_TIMEOUT` (120), `ANTHROPIC_RETRIES` (2), `ANTHROPIC_CONNECT_TIMEOUT` (5), `ANTHROPIC_MAX_TOKENS` (16000), `ANTHROPIC_EFFORT` (model default) |
+| `openai_compatible` | `OPENAI_COMPATIBLE_BASE_URL` (required), `OPENAI_COMPATIBLE_MODEL` (required), `OPENAI_COMPATIBLE_API_KEY` (when the service asks for one), `OPENAI_COMPATIBLE_TIMEOUT` (120), `OPENAI_COMPATIBLE_RETRIES` (2), `OPENAI_COMPATIBLE_CONNECT_TIMEOUT` (5) |
 
-`LLM_DECIDER_MODEL` (optional) routes silent classification and tool-picking to a cheaper model on the same provider. It applies to the `LLM_BACKEND` provider only; `LLM_DECIDER_MODEL_<BACKEND>` (e.g. `LLM_DECIDER_MODEL_ANTHROPIC=claude-haiku-5-5`) sets it for one provider and wins over the plain key. Only providers that can switch model honour it (Gemini and Anthropic); on the Ollama backends it is ignored.
+`openai_compatible` is any service that speaks the Chat Completions API: the address is what stands before `/chat/completions`, e.g. `https://openrouter.ai/api/v1`, `https://api.mistral.ai/v1`, or `http://localhost:8000/v1` for a vLLM of one's own. What it sends is what all of them take: the messages, the tools, and a cap (`max_tokens`) when the caller sets one. OpenAI itself is not among them: its reasoning models refuse `max_tokens`.
 
-Tool declarations are written once, in the Gemini dialect (`parameters` with `OBJECT`/`STRING`… types); `AnthropicProvider` translates them to JSON Schema. `supportsTools()` says whether a backend takes them.
+`LLM_DECIDER_MODEL` (optional) routes silent classification and tool-picking to a cheaper model on the same provider. It applies to the `LLM_BACKEND` provider only; `LLM_DECIDER_MODEL_<BACKEND>` (e.g. `LLM_DECIDER_MODEL_ANTHROPIC=claude-haiku-5-5`) sets it for one provider and wins over the plain key. Only providers that can switch model honour it; on the Ollama backends it is ignored.
+
+Tool declarations are written once, in the Gemini dialect (`parameters` with `OBJECT`/`STRING`… types); for Anthropic and the OpenAI API they are translated to JSON Schema. `supportsTools()` says whether a backend takes them.
 
 `LLM_PROVIDER=ollama` is not read by this package: it tells `bin/semitexa server:start` to add the `docker-compose.ollama.yml` overlay, which runs an Ollama container in the project stack and points `LLM_BASE_URL` at it (`http://ollama:11434`).
 
@@ -47,8 +50,8 @@ A key does not have to stand in `.env`. A package that keeps connections somewhe
 
 A site with a connection of its own is served by it alone, on every route and for every backend asked for by name. When its key is refused, the caller gets that error: nothing moves to the platform's key by itself. `LLM_ROUTE_*` and `LLM_FALLBACK` count for the platform's connection as they do for `.env`.
 
-- `$resolver->check($connection)` asks the provider about the key and each of the models before a connection is kept: null, or an `LlmConnectionRefusal` with the kind of refusal. One free request for a model. It cannot tell what is left on the account.
-- `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama` and those other packages add. A connection to a kind no installed package has fails each call and says so.
+- `$resolver->check($connection)` asks the provider about the key and each of the models before a connection is kept: null, or an `LlmConnectionRefusal` with the kind of refusal. One request for a model: a free one to Gemini, Anthropic and Ollama, which cannot tell what is left on the account; one short question to an OpenAI-compatible service, where a free one says nothing of the key.
+- `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`, `openai_compatible` and those other packages add. A connection to a kind no installed package has fails each call and says so.
 - The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any failure that quotes it, also where a service shows only its ends (`sk-...wxyz`).
 - What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
 
@@ -81,12 +84,13 @@ final class AcmeProvider implements LlmProviderInterface, SupportsConnectionsInt
 }
 ```
 
-The attribute makes the class a container service, and its name then works wherever one of the four does: `LLM_BACKEND=acme`, `LLM_ROUTE_CHAT=acme:large,gemini`, `$resolver->provider('acme')`. What else it can do, it says itself:
+The attribute makes the class a container service, and its name then works wherever one of these does: `LLM_BACKEND=acme`, `LLM_ROUTE_CHAT=acme:large,gemini`, `$resolver->provider('acme')`. What else it can do, it says itself:
 
 - `SupportsConnectionsInterface`: a stored connection can be made to it. `type()` gives the name of the attribute, `refusal()` asks the provider about the key and a model. The trait `UsesConnection` puts the connection's address and first model into `$baseUrl` and `$model`. **The key is the class's to send, and it sends `$this->keyOr($this->apiKey)`:** the connection's when there is one, so that the key of `.env` never goes to an address a connection names.
 - `SupportsToolCallingInterface`: it takes tool declarations.
 - `withModel(string $model): static`: a route may name one of its models, and `LLM_DECIDER_MODEL_ACME` counts. It returns `$this` for a model the connection does not have (`mayAsk()`).
 - `withoutRetries(): static`: with a reserve behind it, it hands over at the first failure.
+- `TriesModelsInterface`: `refusal()` may be asked before every call, so it has to be free and quick. A provider that has to ask a model something to tell whether it serves does that in `trial()`, which `check()` calls once for each model before a connection is stored.
 
 `ProviderHttp` sends the request, tells a refused key from a server in trouble, and takes the key out of what a failure quotes.
 
