@@ -297,22 +297,25 @@ final class OpenAiCompatibleProviderTest extends TestCase
         self::assertSame($kind, $this->provider((new FakeHttpClient())->queue($answer))->trial('org/one'));
     }
 
-    /** Asked before every call, so for nothing. The service may have no such address, and a key may be good for answers alone: an answer it is all the same. */
+    /**
+     * Asked before every call, so for nothing. The service may have no such address, or fail there alone, and a key may
+     * be good for answers alone: a connection its trial() let through was refused by the chat then (review, os#100).
+     */
     #[Test]
-    #[TestWith([200, null])]
-    #[TestWith([404, null])]
-    #[TestWith([403, null])]
-    #[TestWith([429, null])]
-    #[TestWith([401, null])]
-    #[TestWith([501, null])]
-    #[TestWith([500, LlmFailure::ServerError])]
-    #[TestWith([503, LlmFailure::ServerError])]
-    public function it_would_serve_when_somebody_answers_there(int $status, ?LlmFailure $refusal): void
+    #[TestWith([200])]
+    #[TestWith([404])]
+    #[TestWith([403])]
+    #[TestWith([429])]
+    #[TestWith([401])]
+    #[TestWith([501])]
+    #[TestWith([500])]
+    #[TestWith([503])]
+    public function it_would_serve_when_somebody_answers_there(int $status): void
     {
         $http = (new FakeHttpClient())->queue(HttpResponse::make($status, ''), HttpResponse::make($status, ''));
         $provider = $this->provider($http);
 
-        self::assertSame([$refusal, $refusal === null], [$provider->refusal('a/b'), $provider->healthCheck()]);
+        self::assertSame([null, true], [$provider->refusal('a/b'), $provider->healthCheck()]);
         self::assertSame(
             ['GET https://ai.test/v1/models/a%2Fb', 'GET https://ai.test/v1/models/org%2Fone', 'Bearer made-up-key'],
             [$http->recorded()[0]->method . ' ' . $http->recorded()[0]->url, $http->recorded()[1]->method . ' ' . $http->recorded()[1]->url, $http->recorded()[0]->header('Authorization')],
