@@ -18,7 +18,7 @@ enum LlmFailure: string
     case Unconfigured = 'unconfigured';
     /** The key was refused (401/403). */
     case Unauthorized = 'unauthorized';
-    /** The account has no credit left. */
+    /** The account has no credit left, or may spend no more this month. */
     case NoCredit = 'no_credit';
     /** Too many requests (429): later may work. */
     case RateLimited = 'rate_limited';
@@ -62,11 +62,12 @@ enum LlmFailure: string
      * A failed HTTP exchange. $transportError is curl's error text (empty
      * when an HTTP answer arrived); $body the answer.
      *
-     * The status decides first: a 429 is a rate limit and a 5xx a server
-     * error whatever their text says — Gemini's 429 always mentions "plan and
-     * billing details", and read as "no credit" it set Gemini aside for
-     * minutes over a per-minute burst. Only a 400, 402 or 403 is read
-     * further, from the API's structured error fields.
+     * The status decides first: a 5xx is a server error whatever its text
+     * says, and so is a 429 a rate limit unless it names a day's quota or the
+     * money that is spent. Gemini's every 429 mentions "plan and billing
+     * details": read as "no credit" that set Gemini aside for minutes over a
+     * per-minute burst. A 400, 402 or 403 is read further, from the API's
+     * structured error fields.
      */
     public static function fromHttp(int $status, string $transportError = '', string $body = ''): self
     {
@@ -76,8 +77,13 @@ enum LlmFailure: string
                 : self::Network;
         }
         if ($status === 429) {
-            // Gemini names the quota it hit; a per-day one will not reset in a minute.
-            return preg_match('/PerDay|per_day|daily/i', $body) === 1 ? self::QuotaExhausted : self::RateLimited;
+            return match (true) {
+                // Gemini, over a reached spending cap or a spent prepayment: only the account's owner ends that.
+                preg_match('/spending cap|credits are depleted/i', $body) === 1 => self::NoCredit,
+                // Gemini names the quota it hit; a per-day one will not reset in a minute.
+                preg_match('/PerDay|per_day|daily/i', $body) === 1 => self::QuotaExhausted,
+                default => self::RateLimited,
+            };
         }
         if ($status >= 500) {
             return self::ServerError;
