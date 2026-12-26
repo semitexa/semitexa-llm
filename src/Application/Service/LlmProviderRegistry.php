@@ -225,7 +225,7 @@ final class LlmProviderRegistry
             $file = $files[$class] ?? '';
             $source = is_file($file) ? file_get_contents($file) : false;
 
-            return $source === false || str_contains($source, 'AsLlmProvider');
+            return $source === false || stripos($source, 'AsLlmProvider') !== false; // PHP does not mind the case either
         }, ARRAY_FILTER_USE_KEY);
     }
 

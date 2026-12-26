@@ -153,13 +153,13 @@ final class LlmProviderRegistryTest extends TestCase
 
             return $path;
         };
-        $files = ['App\\Broken' => $file("<?php #[AsLlmProvider('broken')] final class Broken extends Gone {}"), 'App\\Other' => $file('<?php final class Other extends Gone {}')];
+        $files = ['App\\Broken' => $file("<?php #[AsLlmProvider('broken')] final class Broken extends Gone {}"), 'App\\Other' => $file('<?php final class Other extends Gone {}'), 'App\\Small' => $file("<?php #[asllmprovider('small')] final class Small extends Gone {}")];
         $declared = new DeclaredProviders([AcmeProvider::class => new AcmeProvider()]);
         $declared->dropped = $files + ['App\\Removed' => '/no/such/file.php'];
 
         try {
             self::assertSame(
-                ['App\\Broken cannot be a model provider: Class "Gone" not found', 'App\\Removed cannot be a model provider: Class "Gone" not found'],
+                ['App\\Broken cannot be a model provider: Class "Gone" not found', 'App\\Small cannot be a model provider: Class "Gone" not found', 'App\\Removed cannot be a model provider: Class "Gone" not found'],
                 $declared->registry->faults(),
             );
             self::assertSame(['acme'], $declared->registry->names());
