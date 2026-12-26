@@ -135,7 +135,8 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
      * What is free says little here: some services list their models to
      * anybody, whatever the key, some have no address to ask about one, and a
      * key may be good for answers alone. So it is a refusal when nothing is
-     * set, nobody answers or the service is in trouble; trial() says the rest.
+     * set, nobody answers or the service is in trouble (501 is not: it has no
+     * such address); trial() says the rest.
      */
     public function refusal(?string $model = null): ?LlmFailure
     {
@@ -144,11 +145,14 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
         }
         $answer = ProviderHttp::get($this->http(), $this->url('/models/' . rawurlencode($model ?? $this->model)), $this->headers(), timeout: 5, connectTimeout: $this->connectTimeout);
 
-        return $answer['status'] >= 500 ? LlmFailure::ServerError : $answer['failure'];
+        return $answer['status'] >= 500 && $answer['status'] !== 501 ? LlmFailure::ServerError : $answer['failure'];
     }
 
     public function trial(string $model): ?LlmFailure
     {
+        if (!$this->mayAsk($model)) {
+            return LlmFailure::Unconfigured;
+        }
         $asked = $this->withLimits(self::QUESTION_SECONDS, 0);
         $asked->model = $model;
         $failure = $asked->complete(new LlmRequest('', self::QUESTION))->failure;
@@ -282,8 +286,8 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
         }
 
         $content = self::text($message['content'] ?? null);
-        // First call wins — the planner acts on exactly one tool per turn.
-        $call = self::map(self::map(self::map($message['tool_calls'] ?? null)[0] ?? null)['function'] ?? null);
+        // First call wins — the planner acts on exactly one tool per turn. Nobody asked for one where no tools were sent.
+        $call = $hasTools ? self::map(self::map(self::map($message['tool_calls'] ?? null)[0] ?? null)['function'] ?? null) : [];
         $toolCall = null;
         if (is_string($call['name'] ?? null)) {
             $arguments = self::arguments($call['arguments'] ?? '');
@@ -336,7 +340,7 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
             $arguments = in_array(trim($arguments), ['', 'null'], true) ? [] : json_decode($arguments, true);
         }
         /** @var array<string, mixed>|null */
-        return is_array($arguments) ? $arguments : null;
+        return is_array($arguments) && ($arguments === [] || !array_is_list($arguments)) ? $arguments : null;
     }
 
     /** `: <the service's own words>`, wherever it puts them, or the first 300 bytes of what it answered. */

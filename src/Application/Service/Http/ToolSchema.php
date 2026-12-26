@@ -57,6 +57,11 @@ final class ToolSchema
                 case 'items':
                     $out['items'] = is_array($value) ? self::translated($value) : $value;
                     break;
+                case 'anyOf':
+                case 'oneOf':
+                case 'allOf':
+                    $out[$key] = array_map(static fn (mixed $one): mixed => is_array($one) ? self::translated($one) : $one, is_array($value) ? $value : []);
+                    break;
                 case 'nullable':
                 case 'propertyOrdering':
                     break; // folded into `type` below / Gemini-only

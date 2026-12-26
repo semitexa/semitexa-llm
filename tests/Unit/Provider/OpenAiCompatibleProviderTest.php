@@ -114,7 +114,7 @@ final class OpenAiCompatibleProviderTest extends TestCase
     #[DataProvider('arguments')]
     public function a_call_of_a_tool_is_read_whichever_way_its_arguments_come(string $written, array $arguments): void
     {
-        $answer = $this->answerTo(200, '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"open_app","arguments":' . $written . '}},{"function":{"name":"second","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}');
+        $answer = $this->answerTo(200, '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"open_app","arguments":' . $written . '}},{"function":{"name":"second","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}', [self::TOOL]);
 
         self::assertSame([true, '', ['name' => 'open_app', 'arguments' => $arguments]], [$answer->success, $answer->content, $answer->toolCall]);
     }
@@ -124,11 +124,39 @@ final class OpenAiCompatibleProviderTest extends TestCase
     #[TestWith(['"{\"name\":\"no"', 'length'])]
     #[TestWith(['"notes"', 'tool_calls'])]
     #[TestWith(['7', 'tool_calls'])]
+    #[TestWith(['"[\"notes\"]"', 'tool_calls'])]
+    #[TestWith(['["notes"]', 'tool_calls'])]
     public function a_call_whose_arguments_cannot_be_read_is_a_failure(string $written, string $ended): void
     {
-        $answer = $this->answerTo(200, '{"choices":[{"message":{"content":"Opening","tool_calls":[{"function":{"name":"open_app","arguments":' . $written . '}}]},"finish_reason":"' . $ended . '"}]}');
+        $answer = $this->answerTo(200, '{"choices":[{"message":{"content":"Opening","tool_calls":[{"function":{"name":"open_app","arguments":' . $written . '}}]},"finish_reason":"' . $ended . '"}]}', [self::TOOL]);
 
         self::assertSame([false, null, LlmFailure::Malformed, "The model called open_app with arguments that cannot be read (finish_reason: {$ended})"], [$answer->success, $answer->toolCall, $answer->failure, $answer->error]);
+    }
+
+    /** Nobody would run it, and a reserve may answer in words. */
+    #[Test]
+    #[TestWith(['null', false, '', LlmFailure::Malformed])]
+    #[TestWith(['"It is noon"', true, 'It is noon', null])]
+    public function a_call_nobody_offered_tools_for_is_no_answer(string $text, bool $success, string $content, ?LlmFailure $failure): void
+    {
+        $answer = $this->answerTo(200, '{"choices":[{"message":{"content":' . $text . ',"tool_calls":[{"function":{"name":"open_app","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}');
+
+        self::assertSame([$success, $content, null, $failure], [$answer->success, $answer->content, $answer->toolCall, $answer->failure]);
+    }
+
+    /** A schema may be one of several, and each is written in the same dialect. */
+    #[Test]
+    #[TestWith(['anyOf'])]
+    #[TestWith(['oneOf'])]
+    #[TestWith(['allOf'])]
+    public function a_schema_among_several_is_translated_too(string $of): void
+    {
+        $http = (new FakeHttpClient())->queue(HttpResponse::make(200, self::OK));
+        $either = [['type' => 'STRING', 'nullable' => true], ['type' => 'ARRAY', 'items' => ['type' => 'INTEGER']]];
+
+        $this->provider($http)->complete(new LlmRequest('', 'when', tools: [['name' => 'find', 'description' => '', 'parameters' => ['type' => 'OBJECT', 'properties' => ['day' => [$of => $either]]]]]));
+
+        self::assertStringContainsString('"properties":{"day":{"' . $of . '":[{"type":["string","null"]},{"type":"array","items":{"type":"integer"}}]}}', $http->recorded()[0]->body);
     }
 
     /** A model that thinks aloud gives a list, and its thinking is no part of the answer. */
@@ -229,7 +257,7 @@ final class OpenAiCompatibleProviderTest extends TestCase
     #[DataProvider('uselessAnswers')]
     public function an_answer_with_nothing_to_use_in_it_is_a_failure(string $body, LlmFailure $kind, string $error): void
     {
-        $answer = $this->answerTo(200, $body);
+        $answer = $this->answerTo(200, $body, [self::TOOL]);
 
         self::assertSame([false, '', $kind, $error], [$answer->success, $answer->content, $answer->failure, $answer->error]);
     }
@@ -276,6 +304,7 @@ final class OpenAiCompatibleProviderTest extends TestCase
     #[TestWith([403, null])]
     #[TestWith([429, null])]
     #[TestWith([401, null])]
+    #[TestWith([501, null])]
     #[TestWith([500, LlmFailure::ServerError])]
     #[TestWith([503, LlmFailure::ServerError])]
     public function it_would_serve_when_somebody_answers_there(int $status, ?LlmFailure $refusal): void
@@ -340,6 +369,17 @@ final class OpenAiCompatibleProviderTest extends TestCase
         );
     }
 
+    /** Its key was given for the models it names. */
+    #[Test]
+    public function a_connection_is_asked_for_no_model_but_its_own(): void
+    {
+        $http = (new FakeHttpClient())->queue(HttpResponse::make(200, self::OK));
+        $connected = $this->provider($http)->withConnection(new LlmConnection('c1', 'openai_compatible', 'Main', ['one'], 'https://ai.example/v1', 'another-made-up-key'));
+
+        self::assertSame([LlmFailure::Unconfigured, null], [$connected->trial('two'), $connected->trial('one')]);
+        self::assertSame('{"model":"one","messages":[{"role":"user","content":"Answer with one word: OK"}]}', $http->recorded()[0]->body);
+    }
+
     #[Test]
     public function another_model_is_asked_through_a_clone(): void
     {
@@ -364,9 +404,10 @@ final class OpenAiCompatibleProviderTest extends TestCase
         );
     }
 
-    private function answerTo(int $status, string $body): LlmResponse
+    /** @param list<array{name: string, description: string, parameters?: array<string, mixed>}> $tools */
+    private function answerTo(int $status, string $body, array $tools = []): LlmResponse
     {
-        return $this->provider((new FakeHttpClient())->queue(HttpResponse::make($status, $body)))->complete(new LlmRequest('', 'hi'));
+        return $this->provider((new FakeHttpClient())->queue(HttpResponse::make($status, $body)))->complete(new LlmRequest('', 'hi', tools: $tools));
     }
 
     /** @param array<string, mixed> $settings */

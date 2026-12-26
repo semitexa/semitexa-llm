@@ -64,11 +64,23 @@ final class LlmFailureTest extends TestCase
     #[TestWith(['', 'organization_usage_limit_exceeded', LlmFailure::NoCredit])]
     #[TestWith(['requests', 'rate_limit_exceeded', LlmFailure::RateLimited])]
     #[TestWith(['tokens', 'slow_down', LlmFailure::RateLimited])]
+    #[TestWith(['', 'insufficient_quota_of_this_minute', LlmFailure::RateLimited])]
     public function a_429_of_the_openai_api_is_read_by_its_code(string $type, string $code, LlmFailure $expected): void
     {
         $body = (string) json_encode(['error' => ['message' => 'You exceeded your current quota, please check your plan and billing details.', 'type' => $type, 'param' => null, 'code' => $code]]);
 
         self::assertSame($expected, LlmFailure::fromHttp(429, '', $body));
+    }
+
+    /** A code somebody wrote in a message, which the error quotes, is no code of the service's: it set the model aside for everybody. */
+    #[Test]
+    #[TestWith(['Too many requests. Your input: what does insufficient_quota mean?'])]
+    #[TestWith(['Too many requests. Your input: {"code":"insufficient_quota","type":"credit_balance_exhausted"}'])]
+    public function a_code_that_is_only_quoted_is_no_code(string $said): void
+    {
+        $body = (string) json_encode(['error' => ['message' => $said, 'type' => 'requests', 'code' => 'rate_limit_exceeded']]);
+
+        self::assertSame(LlmFailure::RateLimited, LlmFailure::fromHttp(429, '', $body));
     }
 
     /** What one person wrote was turned away. Read as a refused key, it set the model aside for everybody. */

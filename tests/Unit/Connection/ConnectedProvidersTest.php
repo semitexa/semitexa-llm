@@ -370,7 +370,7 @@ final class ConnectedProvidersTest extends TestCase
         $provider = $this->provider($class, (new FakeHttpClient())->queue(HttpResponse::make(200, sprintf($answer, self::KEY)), HttpResponse::make(200, sprintf($answer, self::KEY_OF_SETTINGS))));
 
         foreach ([$provider->withConnection($this->connection($class)), $provider] as $asked) {
-            $reply = $asked->complete(new LlmRequest('', 'hi'));
+            $reply = $asked->complete(new LlmRequest('', 'hi', tools: [['name' => 'now', 'description' => '']]));
 
             self::assertSame([false, '', null, $error, $failure], [$reply->success, $reply->content, $reply->toolCall, $reply->error, $reply->failure]);
             self::assertGreaterThan(0.0, $reply->latencyMs);
