@@ -12,6 +12,7 @@ use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
@@ -58,6 +59,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  *   worker; expiry, deletion upstream, or refusal to cache all degrade
  *   gracefully to the uncached path.
  */
+#[AsLlmProvider('gemini')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Gemini)]
 final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
@@ -543,7 +545,7 @@ final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsI
 
     private function key(): string
     {
-        return $this->connection !== null ? $this->connection->key() : $this->apiKey;
+        return $this->keyOr($this->apiKey);
     }
 
     /** @return array<string, string> */

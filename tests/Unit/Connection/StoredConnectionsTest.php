@@ -15,6 +15,7 @@ use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
@@ -290,7 +291,7 @@ final class StoredConnectionsTest extends TestCase
         $resolver = $this->resolver(new LlmConnection('c1', 'mistral', 'Main', ['m']));
 
         foreach ([$resolver->provider(), $resolver->route('chat'), $resolver->deciderProvider()] as $provider) {
-            self::assertSame('The connection "Main" is to a provider this application does not have: mistral.', $provider->complete(new LlmRequest('', 'hi'))->error);
+            self::assertSame('The connection "Main" cannot be used. No installed package has a model provider "mistral".', $provider->complete(new LlmRequest('', 'hi'))->error);
         }
         self::assertSame('anthropic', self::said($resolver->provider(LlmBackend::Anthropic)), 'the platform may still name another');
         self::assertEquals(new LlmConnectionRefusal('m', LlmFailure::Unconfigured), $resolver->check(new LlmConnection('c1', 'mistral', 'Main', ['m'])));
@@ -328,7 +329,7 @@ final class StoredConnectionsTest extends TestCase
         $types = $this->resolver()->types();
 
         self::assertSame(
-            [['gemini', true, true], ['anthropic', true, true], ['remote_ollama', false, false]],
+            [['anthropic', true, true], ['gemini', true, true], ['remote_ollama', false, false]],
             array_map(static fn (LlmProviderType $t): array => [$t->name, $t->needsKey, $t->address !== ''], $types),
         );
         foreach ($types as $type) {
@@ -351,15 +352,19 @@ final class StoredConnectionsTest extends TestCase
     private function resolver(?LlmConnection ...$connections): LlmProviderResolver
     {
         $resolver = new LlmProviderResolver();
-        foreach (['local' => new LocalOllamaProvider(), 'remote' => new RemoteOllamaProvider(), 'gemini' => new GeminiProvider(), 'anthropic' => new AnthropicProvider()] as $name => $provider) {
+        $providers = ['local' => new LocalOllamaProvider(), 'remote_ollama' => new RemoteOllamaProvider(), 'gemini' => new GeminiProvider(), 'anthropic' => new AnthropicProvider()];
+        foreach ($providers as $name => $provider) {
             foreach (['http' => $this->http, 'baseUrl' => 'https://' . $name . '.settings.test', 'model' => 'model-of-settings', 'timeout' => 9, 'maxRetries' => 0, 'connectTimeout' => 2] as $property => $value) {
                 self::set($provider, $property, $value);
+            }
+            if (property_exists($provider, 'apiKey')) {
+                self::set($provider, 'apiKey', 'key-of-the-settings');
             }
             if ($provider instanceof GeminiProvider) {
                 self::set($provider, 'contextCache', false);
             }
-            self::set($resolver, $name, $provider);
         }
+        self::set($resolver, 'providers', LlmProviderRegistry::of($providers));
         $logged = &$this->logged;
         self::set($resolver, 'logger', new class($logged) implements LoggerInterface {
             /** @param list<array{string, array<string, mixed>}> $logged */

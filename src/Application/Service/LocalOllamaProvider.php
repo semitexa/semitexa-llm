@@ -10,12 +10,14 @@ use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
+use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
+#[AsLlmProvider('local')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Local)]
 final class LocalOllamaProvider implements LlmProviderInterface
 {

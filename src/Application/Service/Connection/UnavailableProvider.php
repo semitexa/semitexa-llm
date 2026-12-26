@@ -11,12 +11,13 @@ use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
 /**
- * Stands where a stored connection cannot serve: each call fails with the
- * reason, so that nobody else's key answers instead of it.
+ * Stands where nobody can serve, a stored connection or a name in the settings:
+ * each call fails with the reason, so that nobody else answers instead.
  */
 final readonly class UnavailableProvider implements LlmProviderInterface, SupportsToolCallingInterface
 {
-    public function __construct(private string $reason) {}
+    /** @param string $asked the name that led here, for the log */
+    public function __construct(public string $reason, private string $asked = '') {}
 
     public function name(): string
     {
@@ -30,7 +31,7 @@ final readonly class UnavailableProvider implements LlmProviderInterface, Suppor
 
     public function model(): string
     {
-        return '';
+        return $this->asked;
     }
 
     public function healthCheck(): bool
