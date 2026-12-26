@@ -283,6 +283,30 @@ final class ConnectedProvidersTest extends TestCase
         }
     }
 
+    /** A key with a sign that JSON writes otherwise is looked for in both forms, whole ones first: "up-" begins this one too. */
+    #[Test]
+    #[TestWith(['No such key: up/made/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up\\/made\\/up-***. It expired.', 'No such key: [key]***. It expired.'])]
+    #[TestWith(['No such key: up/ma...e/up-, or up\\/ma...e\\/up-', 'No such key: [key], or [key]'])]
+    public function a_key_is_found_as_it_is_and_as_json_writes_it(string $said, string $expected): void
+    {
+        self::assertSame($expected, ProviderHttp::withoutKey($said, 'up/made/up-'));
+    }
+
+    #[Test]
+    public function what_cannot_be_searched_for_the_key_is_not_repeated(): void
+    {
+        self::assertSame('No [key]', ProviderHttp::withoutKey('No made-' . str_repeat('•', 100_000) . 'tion', self::KEY));
+
+        $before = (string) ini_set('pcre.backtrack_limit', '1');
+        try {
+            self::assertSame('[not repeated: it could not be searched for the key]', ProviderHttp::withoutKey('No made-...tion', self::KEY));
+            self::assertSame('No made-...tion', ProviderHttp::withoutKey('No made-...tion', ''), 'a server without a key has nothing to hide');
+        } finally {
+            ini_set('pcre.backtrack_limit', $before);
+        }
+    }
+
     /** An answer can be a whole page: a worker that looks for the key in it serves nobody meanwhile. */
     #[Test]
     public function a_long_page_is_searched_for_the_ends_of_the_key_in_no_time(): void

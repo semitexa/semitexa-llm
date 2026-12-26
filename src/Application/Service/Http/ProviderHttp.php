@@ -97,27 +97,27 @@ final class ProviderHttp
      */
     public static function withoutKey(string $text, #[\SensitiveParameter] string $key): string
     {
-        // As JSON writes it first: a key that ends in a backslash is the beginning of its own JSON form.
-        foreach ($key === '' ? [] : array_unique([substr((string) json_encode($key), 1, -1), $key]) as $written) {
-            $text = self::withoutEnds(str_replace($written, '[key]', $text), $written);
+        if ($key === '') {
+            return $text;
         }
+        // As JSON writes it first: a key that ends in a backslash is the beginning of its own JSON form.
+        $written = array_unique([substr((string) json_encode($key), 1, -1), $key]);
+        $text = str_replace($written, '[key]', $text);
 
-        return $text;
-    }
-
-    /** Services name a key they refuse by its ends (sk-...wxyz, sk-ab****wxyz): these are a part of it all the same. */
-    private static function withoutEnds(string $text, #[\SensitiveParameter] string $key): string
-    {
-        // Every second part is what stands for the rest of a key, also as JSON writes it.
-        $rest = '/(\*{2,}|\.{3,}|[xX]{4,}|(?:•|…|\\\\u202[26])+|(?:ending in|ends with|last \d+)\W{1,3})/';
-        $parts = preg_split($rest, $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+        // Services name a key they refuse by its ends (sk-...wxyz, sk-ab****wxyz): these are a part of it all the same.
+        // Every second part is what stands for the rest of it, also as JSON writes that.
+        $parts = preg_split('/(\*{2,}|\.{3,}|[xX]{4,}|(?:•|…|\\\\u202[26])++|(?:ending in|ends with|last \d+)\W{1,3})/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return '[not repeated: it could not be searched for the key]';
+        }
         for ($at = 1; $at < count($parts); $at += 2) {
-            $head = self::overlap($parts[$at - 1], $key);
-            $tail = self::overlap($key, $parts[$at + 1]);
+            [$before, $after, $head, $tail] = [$parts[$at - 1], $parts[$at + 1], 0, 0];
+            foreach ($written as $form) {
+                $head = max($head, self::overlap($before, $form));
+                $tail = max($tail, self::overlap($form, $after));
+            }
             if ($head + $tail > 0) {
-                $parts[$at - 1] = substr($parts[$at - 1], 0, strlen($parts[$at - 1]) - $head);
-                $parts[$at] = '[key]';
-                $parts[$at + 1] = substr($parts[$at + 1], $tail);
+                [$parts[$at - 1], $parts[$at], $parts[$at + 1]] = [substr($before, 0, strlen($before) - $head), '[key]', substr($after, $tail)];
             }
         }
 

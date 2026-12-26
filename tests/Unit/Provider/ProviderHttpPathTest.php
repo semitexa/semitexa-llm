@@ -7,9 +7,12 @@ namespace Semitexa\Llm\Tests\Unit\Provider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Client\FakeHttpClient;
+use Semitexa\Core\Http\Client\HttpCallOptions;
 use Semitexa\Core\Http\Client\HttpClientInterface;
+use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Http\Client\HttpTransportKind;
+use Semitexa\Core\Http\Client\SendsConvenienceRequests;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
@@ -45,12 +48,18 @@ final class ProviderHttpPathTest extends TestCase
         }
     }
 
-    /** A trace holds what each function was given, and the headers are where the key is. */
+    /** A trace holds what each function was given, and the headers are where the key is. The client is given a request: that frame is core's. */
     #[Test]
-    public function the_trace_of_a_failure_shows_no_headers(): void
+    public function no_function_here_shows_the_headers_in_the_trace_of_a_failure(): void
     {
-        $http = $this->createStub(HttpClientInterface::class);
-        $http->method('send')->willReturnCallback(static fn (): never => throw new \RuntimeException('out of order'));
+        $http = new class implements HttpClientInterface {
+            use SendsConvenienceRequests;
+
+            public function send(HttpRequest $request, ?HttpCallOptions $options = null): HttpResponse
+            {
+                throw new \RuntimeException('out of order');
+            }
+        };
         $headers = ['x-api-key' => 'made-up-key'];
         $calls = [
             'send, get, probe' => static fn (): array => ProviderHttp::probe($http, 'https://claude.test/v1/models/one', $headers, 'id'),
@@ -66,14 +75,14 @@ final class ProviderHttpPathTest extends TestCase
                 } catch (\RuntimeException $e) {
                     $own = array_filter($e->getTrace(), static fn (array $at): bool => ($at['class'] ?? '') === ProviderHttp::class);
                     $hidden = array_filter($own, static fn (array $at): bool => array_filter($at['args'] ?? [], static fn (mixed $given): bool => $given instanceof \SensitiveParameterValue && array_intersect_assoc($headers, (array) $given->getValue()) === $headers) !== []);
-                    $seen[$through] = implode(', ', array_column($hidden, 'function'));
+                    $seen[$through] = [implode(', ', array_column($hidden, 'function')), substr_count(print_r(array_column($own, 'args'), true), 'made-up-key')];
                 }
             }
         } finally {
             ini_set('zend.exception_ignore_args', $before);
         }
 
-        self::assertSame(array_combine(array_keys($calls), array_keys($calls)), $seen);
+        self::assertSame(['send, get, probe' => ['send, get, probe', 0], 'send, post' => ['send, post', 0]], $seen);
     }
 
     #[Test]
