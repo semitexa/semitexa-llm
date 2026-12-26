@@ -7,6 +7,7 @@ namespace Semitexa\Llm\Application\Service\Failover;
 use Semitexa\Core\Lifecycle\WorkerDrainSignal;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmRequest;
@@ -232,10 +233,13 @@ final class FailoverProvider implements LlmProviderInterface
     /**
      * What is set aside: the model at its address. A local and a remote Ollama
      * both call themselves `ollama`, and one with no such model pulled must
-     * not set the other aside.
+     * not set the other aside. Through a stored connection, that connection's
+     * model: one account out of credit says nothing of another's.
      */
     public static function benchKey(LlmProviderInterface $provider): string
     {
-        return self::key($provider) . '@' . $provider->baseUrl();
+        $mark = $provider instanceof SupportsConnectionsInterface ? $provider->connectionMark() : '';
+
+        return self::key($provider) . '@' . $provider->baseUrl() . ($mark === '' ? '' : '#' . $mark);
     }
 }

@@ -9,12 +9,19 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Llm\Application\Service\Connection\UnavailableProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
+use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
+use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmConnection;
+use Semitexa\Llm\Domain\Model\LlmConnectionRefusal;
+use Semitexa\Llm\Domain\Model\LlmProviderType;
 
 /**
  * Selects the active LLM provider from the `LLM_BACKEND` env
@@ -22,6 +29,12 @@ use Semitexa\Llm\Domain\Enum\LlmBackend;
  * unset/unknown value. A caller that routes some of its traffic elsewhere (one
  * feature on Claude while the rest stays on the env backend) names the backend
  * explicitly: `provider(LlmBackend::Anthropic)`.
+ *
+ * A stored connection comes before the env (LlmConnectionSourceInterface, bound
+ * by a package that keeps some): the site's own, else the platform's. A site with
+ * one of its own is served by its own alone, on every route and for every named
+ * backend: when that fails the site is told, and neither the platform's key nor
+ * the env's is used instead.
  *
  * Several models at once, with reserves: a feature asks for its route,
  * route('chat'), and an operator decides what serves it —
@@ -44,6 +57,9 @@ use Semitexa\Llm\Domain\Enum\LlmBackend;
 #[AsService]
 final class LlmProviderResolver
 {
+    /** The kind of the one that stands for connections which could not be read. */
+    private const UNREADABLE = '?';
+
     /** @var array<string, true> route and unknown names, and models a provider could not switch to, already warned about: logged once per worker, not per call */
     #[WorkerState('Per-worker set of route typos and ignored models already logged; only ever grows by the distinct entries in the settings.')]
     private static array $warnedUnknown = [];
@@ -69,6 +85,9 @@ final class LlmProviderResolver
     #[InjectAsReadonly(optional: true)]
     protected LlmRouteOverrideInterface $routeOverride;
 
+    #[InjectAsReadonly(optional: true)]
+    protected LlmConnectionSourceInterface $connections;
+
     /** Set only by {@see withProvider()}; null in every production path. */
     #[WorkerState('Test seam set only by withProvider(); production never calls it and resolves from LLM_BACKEND.')]
     private ?LlmProviderInterface $override = null;
@@ -93,20 +112,44 @@ final class LlmProviderResolver
     }
 
     /**
-     * The provider for `$backend`, or for `LLM_BACKEND` when none is named:
-     * one model, no reserves (route() has them). The test override wins
-     * either way, so a test never reaches a network through an explicitly
-     * named backend.
+     * The provider for `$backend`, or the one in use when none is named (the
+     * stored connection, else `LLM_BACKEND`): one model, no reserves (route()
+     * has them). The test override wins either way, so a test never reaches a
+     * network through an explicitly named backend.
      */
     public function provider(?LlmBackend $backend = null): LlmProviderInterface
     {
-        return $this->override ?? $this->single($backend ?? $this->backend());
+        return $this->override ?? $this->single($backend);
+    }
+
+    /** @return list<LlmProviderType> the kinds of provider a connection can be made to */
+    public function types(): array
+    {
+        return [GeminiProvider::type(), AnthropicProvider::type(), RemoteOllamaProvider::type()];
+    }
+
+    /**
+     * Whether its provider takes $connection, stored or not yet: the key, and
+     * each of the models. Null when it does. One free request for a model; what
+     * is left on the account a provider tells only of a real call.
+     */
+    public function check(LlmConnection $connection): ?LlmConnectionRefusal
+    {
+        $provider = $this->at($connection);
+        foreach ($connection->models as $model) {
+            $failure = $provider instanceof SupportsConnectionsInterface ? $provider->refusal($model) : LlmFailure::Unconfigured;
+            if ($failure !== null) {
+                return new LlmConnectionRefusal($model, $failure);
+            }
+        }
+
+        return null;
     }
 
     /**
      * The models of route `$name`, best first, as one provider: the bound
      * LlmRouteOverrideInterface's choice, else `LLM_ROUTE_<NAME>`
-     * (`anthropic:claude-opus-5-5,gemini`), else LLM_BACKEND and its
+     * (`anthropic:claude-opus-5-5,gemini`), else the one in use and the
      * LLM_FALLBACK reserves.
      */
     public function route(string $name): LlmProviderInterface
@@ -137,7 +180,7 @@ final class LlmProviderResolver
 
     /**
      * The members of route `$name` as configured right now, best first: the
-     * bound override's choice, else `LLM_ROUTE_<NAME>`, else LLM_BACKEND and
+     * bound override's choice, else `LLM_ROUTE_<NAME>`, else the one in use and
      * LLM_FALLBACK. Read it once per conversation turn and build both phases
      * from it (fromMembers()), so a setting changed mid-turn cannot split one
      * turn across two sets of models.
@@ -197,6 +240,9 @@ final class LlmProviderResolver
         if ($this->override !== null) {
             return $this->override;
         }
+        if ($this->servesAlone()) {
+            return $decider ? $this->decider(null, null) : $this->single(null);
+        }
         $members = self::parse($specs);
         if ($members === []) {
             $members = [[$this->backend(), null]];
@@ -245,6 +291,9 @@ final class LlmProviderResolver
         if ($this->override !== null) {
             return $this->override instanceof SupportsToolCallingInterface;
         }
+        if ($this->servesAlone()) {
+            return $this->supportsTools();
+        }
         $members = self::parse($specs);
         foreach ($members === [] ? [[$this->backend(), null]] : $members as [$backend]) {
             if (!$this->supportsTools($backend)) {
@@ -261,7 +310,39 @@ final class LlmProviderResolver
         $this->health()->reset();
     }
 
-    private function single(LlmBackend $backend): LlmProviderInterface
+    /**
+     * Whether the connection in use serves every route, whatever the route
+     * names: a site's own has no reserve behind it, and one of a kind nobody
+     * here has must not be passed over.
+     */
+    private function servesAlone(): bool
+    {
+        $connection = $this->connections()[0] ?? null;
+
+        return $connection !== null && ($connection->owner !== null || LlmBackend::tryFrom($connection->provider) === null);
+    }
+
+    /**
+     * What serves $backend, or whatever is in use when none is named: the
+     * connection of that kind, else the env's provider. A site with a
+     * connection of its own stays with it even when none is of that kind.
+     */
+    private function single(?LlmBackend $backend): LlmProviderInterface
+    {
+        $connections = $this->connections();
+        foreach ($connections as $connection) {
+            if ($backend === null || $connection->provider === $backend->value) {
+                return $this->at($connection);
+            }
+        }
+
+        return $connections !== [] && $connections[0]->owner !== null
+            ? $this->at($connections[0])
+            : $this->withSettings($backend ?? self::ofSettings());
+    }
+
+    /** The env's provider of this kind. */
+    private function withSettings(LlmBackend $backend): LlmProviderInterface
     {
         return match ($backend) {
             LlmBackend::RemoteOllama => $this->remote,
@@ -269,6 +350,32 @@ final class LlmProviderResolver
             LlmBackend::Anthropic => $this->anthropic,
             LlmBackend::Local => $this->local,
         };
+    }
+
+    private function at(LlmConnection $connection): LlmProviderInterface
+    {
+        if ($connection->provider === self::UNREADABLE) {
+            return new UnavailableProvider('The connections to model providers cannot be read.');
+        }
+        $backend = LlmBackend::tryFrom($connection->provider);
+        $provider = $backend !== null ? $this->withSettings($backend) : null;
+
+        return $provider instanceof SupportsConnectionsInterface
+            ? $provider->withConnection($connection)
+            : new UnavailableProvider('The connection "' . $connection->name . '" is to a provider this application does not have: ' . $connection->provider . '.');
+    }
+
+    /** @return list<LlmConnection> */
+    private function connections(): array
+    {
+        try {
+            return isset($this->connections) ? $this->connections->connections() : [];
+        } catch (\Throwable $e) {
+            // Not an empty list: whose key would answer then, nobody could say.
+            $this->logger()?->error('llm.connections_unreadable', ['error' => $e::class . ': ' . $e->getMessage()]);
+
+            return [new LlmConnection('', self::UNREADABLE, '', [''], owner: '')];
+        }
     }
 
     /**
@@ -281,34 +388,40 @@ final class LlmProviderResolver
      * The model is `LLM_DECIDER_MODEL_<BACKEND>` (e.g. `LLM_DECIDER_MODEL_ANTHROPIC`)
      * when set. The plain `LLM_DECIDER_MODEL` applies only to the `LLM_BACKEND`
      * provider: it names a model of THAT provider, and handing a Gemini model id
-     * to Claude would fail every decider call.
+     * to Claude would fail every decider call. Through a stored connection
+     * either counts only when the connection has that model.
      */
     public function deciderProvider(?LlmBackend $backend = null): LlmProviderInterface
     {
-        return $this->override ?? $this->decider($backend ?? $this->backend(), null);
+        return $this->override ?? $this->decider($backend, null);
     }
 
     /** $backend's provider on its decider model; $model, when given, if none is configured. */
-    private function decider(LlmBackend $backend, ?string $model): LlmProviderInterface
+    private function decider(?LlmBackend $backend, ?string $model): LlmProviderInterface
     {
         $provider = self::switched($this->single($backend), $model);
-        return self::switched($provider, $this->deciderModel($backend));
+        return self::switched($provider, self::deciderModel($backend ?? $this->backend()));
     }
 
     /**
-     * Whether `$backend` (or `LLM_BACKEND`) takes native tool declarations and
+     * Whether `$backend` (or the one in use) takes native tool declarations and
      * answers with a structured tool call. Callers send tools only where this is
      * true, and fall back to JSON-in-text otherwise.
      */
     public function supportsTools(?LlmBackend $backend = null): bool
     {
-        return match ($backend ?? $this->backend()) {
-            LlmBackend::Gemini, LlmBackend::Anthropic => true,
-            LlmBackend::Local, LlmBackend::RemoteOllama => false,
-        };
+        return $this->single($backend) instanceof SupportsToolCallingInterface;
     }
 
+    /** The kind of provider in use: the stored connection's, else `LLM_BACKEND`. */
     public function backend(): LlmBackend
+    {
+        $connection = $this->connections()[0] ?? null;
+
+        return LlmBackend::tryFrom($connection->provider ?? '') ?? self::ofSettings();
+    }
+
+    private static function ofSettings(): LlmBackend
     {
         return LlmBackend::tryFrom(Environment::getEnvValue('LLM_BACKEND') ?? LlmBackend::Local->value)
             ?? LlmBackend::Local;
@@ -368,10 +481,10 @@ final class LlmProviderResolver
         return isset($this->health) ? $this->health : ($this->health = new LlmProviderHealth());
     }
 
-    private function deciderModel(LlmBackend $backend): ?string
+    private static function deciderModel(LlmBackend $backend): ?string
     {
         $candidates = ['LLM_DECIDER_MODEL_' . strtoupper($backend->value)];
-        if ($backend === $this->backend()) {
+        if ($backend === self::ofSettings()) {
             $candidates[] = 'LLM_DECIDER_MODEL';
         }
         foreach ($candidates as $key) {

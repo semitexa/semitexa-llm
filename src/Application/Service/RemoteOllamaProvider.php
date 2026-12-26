@@ -9,16 +9,21 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpClientInterface;
+use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::RemoteOllama)]
-final class RemoteOllamaProvider implements LlmProviderInterface
+final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnectionsInterface
 {
+    use UsesConnection;
+
     #[Config(env: 'LLM_REMOTE_OLLAMA_URL', default: '')]
     protected string $baseUrl;
 
@@ -49,6 +54,11 @@ final class RemoteOllamaProvider implements LlmProviderInterface
      */
     protected ?int $maxTokens = null;
     protected bool $thinking = true;
+
+    public static function type(): LlmProviderType
+    {
+        return new LlmProviderType('remote_ollama', 'Ollama', '', 'gemma4:e2b', needsKey: false);
+    }
 
     /**
      * Gives up after the first failure: a model with a reserve behind it hands
@@ -94,23 +104,19 @@ final class RemoteOllamaProvider implements LlmProviderInterface
         return $c;
     }
 
-    public function healthCheck(): bool
+    public function refusal(?string $model = null): ?LlmFailure
     {
-        $answer = ProviderHttp::get($this->http(), $this->baseUrl . '/api/tags', [], timeout: 5, connectTimeout: 3);
-        if ($answer['status'] !== 200) {
-            return false;
+        if (trim($this->baseUrl) === '') {
+            return LlmFailure::Unconfigured;
         }
-        $response = $answer['body'];
-
-        $decoded = json_decode($response, true);
-        if (!is_array($decoded) || !isset($decoded['models'])) {
-            return false;
+        ['failure' => $failure, 'answer' => $answer] = ProviderHttp::probe($this->http(), $this->baseUrl . '/api/tags', [], 'models');
+        if ($failure !== null) {
+            return $failure;
         }
+        $model ??= $this->model;
+        $there = is_array($answer['models']) ? array_column($answer['models'], 'name') : [];
 
-        $availableModels = array_column($decoded['models'], 'name');
-
-        return in_array($this->model, $availableModels, true)
-            || in_array($this->model . ':latest', $availableModels, true);
+        return in_array($model, $there, true) || in_array($model . ':latest', $there, true) ? null : LlmFailure::Unconfigured;
     }
 
     public function complete(LlmRequest $request): LlmResponse
@@ -118,7 +124,9 @@ final class RemoteOllamaProvider implements LlmProviderInterface
         // Without an address curl fails with "no host part": read as a
         // network failure, the model was set aside for seconds and asked again forever.
         if (trim($this->baseUrl) === '') {
-            return new LlmResponse(content: '', success: false, error: 'LLM_REMOTE_OLLAMA_URL is not set.', latencyMs: 0, failure: LlmFailure::Unconfigured);
+            $error = $this->connection === null ? 'LLM_REMOTE_OLLAMA_URL is not set.' : 'The connection "' . $this->connection->name . '" has no address.';
+
+            return new LlmResponse(content: '', success: false, error: $error, latencyMs: 0, failure: LlmFailure::Unconfigured);
         }
 
         $messages = [];
