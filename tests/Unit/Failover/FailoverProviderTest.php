@@ -237,6 +237,18 @@ final class FailoverProviderTest extends TestCase
         self::assertSame([LlmFailure::Timeout, 1], [$both->refusal(), $first->asked], 'whoever was asked first, the first choice says why');
     }
 
+    /** Its time ends while the reserve lets a question about it wait. */
+    #[Test]
+    public function a_model_that_comes_back_while_another_is_asked_about_is_asked_about_as_well(): void
+    {
+        $back = new RefusingProvider(null, 'back');
+        $reserve = new RefusingProvider(LlmFailure::Timeout, 'slow', fn () => $this->health->reset(FailoverProvider::benchKey($back)));
+        $chain = $this->chain($back, $reserve);
+        $this->health->bench(FailoverProvider::benchKey($back), 60);
+
+        self::assertSame([null, 1, 1], [$chain->refusal(), $reserve->asked, $back->asked]);
+    }
+
     #[Test]
     public function a_model_that_only_says_whether_it_is_there_counts_as_not_reached(): void
     {
@@ -271,7 +283,8 @@ final class RefusingProvider implements LlmProviderInterface, SupportsConnection
 {
     public int $asked = 0;
 
-    public function __construct(private readonly ?LlmFailure $why, private readonly string $model = 'm') {}
+    /** @param (\Closure(): void)|null $meanwhile what happens while it is asked */
+    public function __construct(private readonly ?LlmFailure $why, private readonly string $model = 'm', private readonly ?\Closure $meanwhile = null) {}
 
     public static function type(): LlmProviderType { return new LlmProviderType('refusing', 'Refusing', '', 'm', false); }
     public function withConnection(LlmConnection $connection): static { return $this; }
@@ -279,6 +292,9 @@ final class RefusingProvider implements LlmProviderInterface, SupportsConnection
     public function refusal(?string $model = null): ?LlmFailure
     {
         $this->asked++;
+        if ($this->meanwhile !== null) {
+            ($this->meanwhile)();
+        }
 
         return $this->why;
     }
