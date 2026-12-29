@@ -54,7 +54,7 @@ A site with a connection of its own is served by it alone, on every route and fo
 - `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`, `openai_compatible` and those other packages add. A connection to a kind no installed package has fails each call and says so.
 - A route can have a model of its own (`LlmConnection::$routes`, route => one of the connection's models): `route('seo')` then asks that model through the same connection, whatever `LLM_ROUTE_SEO` says; every other route, and `provider()`, ask the first. A class that asks by a route says so with `#[AsksLlmRoute('seo', title: 'Texts for search engines')]`; `LlmRoutes::titles()` lists what a model can be chosen for.
 - The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any failure that quotes it, also where a service shows only its ends (`sk-...wxyz`).
-- `$resolver->ofSettings($routes)` names the providers of `.env` with their models and whether each is asked now (`in_use`, `reserve`, `unused`), so that a page that lists the stored connections can say who answers when there are none. It asks nobody, and of a key it says only that a setting is empty.
+- `$resolver->ofSettings($routes)` names the providers of `.env` with their models and whether each is asked now (`in_use`, `reserve`, `unused`), so that a page that lists the stored connections can say who answers when there are none. It asks nobody, and of a key it says only that a setting is empty; the part of an address that may hold one is left out, with `…` in its place.
 - What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
 
 ## A provider of your own

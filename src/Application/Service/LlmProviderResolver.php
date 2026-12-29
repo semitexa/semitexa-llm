@@ -133,24 +133,29 @@ final class LlmProviderResolver
      */
     public function ofSettings(array $routes = []): array
     {
-        $found = new SettingsProviders($routes);
         $now = $this->connections();
-        // As it would be with nothing stored, so that a provider is told of also when nobody asks it; then as it is.
-        foreach ([ConnectionsInUse::read(null, $this->registry(), null), $now] as $connections) {
+        $found = new SettingsProviders($routes, $now->serving(null) !== null);
+        // As it is; then those that would be asked with nothing stored, so that one is told of also when nobody asks it.
+        foreach ([$now, ConnectionsInUse::read(null, $this->registry(), null)] as $connections) {
+            $told = $connections === $now ? [] : $found->names();
             $asked = array_map(fn (string $route): array => $this->specsOf($route, $connections), $routes);
             if ($connections->serving(null) === null) {
                 array_unshift($asked, [$this->registry()->ofSettings()]);
             }
             foreach ($asked as $specs) {
-                $standing = LlmStanding::InUse;
-                foreach ($this->parse($specs) as [$name, $model]) {
-                    $answers = $connections->serving($name) !== null || $found->add(
-                        $name,
-                        self::switched($this->single($name, $connections), $model),
-                        $this->decider($name, $model, $connections)->model(),
-                        $connections === $now ? $standing : LlmStanding::Unused,
-                    );
-                    $standing = $answers ? LlmStanding::Reserve : $standing;
+                $members = $this->parse($specs);
+                foreach ([false, true] as $picksTool) {
+                    $standing = LlmStanding::InUse;
+                    foreach ($members as [$name, $model]) {
+                        $provider = $picksTool ? $this->decider($name, $model, $connections) : self::switched($this->single($name, $connections), $model);
+                        $isStored = $connections->serving($name) !== null;
+                        if (!$isStored && !in_array($name, $told, true)) {
+                            $found->add($name, $provider, $connections === $now ? $standing : LlmStanding::Unused);
+                        }
+                        // One of a connection has its key and models there, whatever the settings lack.
+                        $answers = $isStored ? !$provider instanceof UnavailableProvider : SettingsProviders::missingOf($provider) === [];
+                        $standing = $answers ? LlmStanding::Reserve : $standing;
+                    }
                 }
             }
         }

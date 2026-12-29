@@ -13,7 +13,7 @@ final readonly class LlmSettingsProvider
         /** The name it is asked by, as LLM_BACKEND has it. */
         public string $name,
         public string $title,
-        /** '' = its own public one. */
+        /** '' = its own public one, or none is set; with `…` in it, a part was left out, for it may be a secret. */
         public string $address,
         /** @var list<string> those it is asked for, the main one first; [] when the settings name none */
         public array $models,

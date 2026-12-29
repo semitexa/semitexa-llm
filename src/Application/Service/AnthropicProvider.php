@@ -176,7 +176,7 @@ final class AnthropicProvider implements LlmProviderInterface, NamesMissingSetti
 
     public function missingSettings(): array
     {
-        return $this->apiKey === '' ? ['ANTHROPIC_API_KEY'] : [];
+        return array_keys(array_map(trim(...), ['ANTHROPIC_API_KEY' => $this->apiKey, 'ANTHROPIC_BASE_URL' => $this->baseUrl, 'ANTHROPIC_MODEL' => $this->model]), '', true);
     }
 
     public function refusal(?string $model = null): ?LlmFailure

@@ -111,13 +111,40 @@ final class ProvidersOfSettingsTest extends TestCase
         yield 'a service whose model the task names' => [['LLM_BACKEND' => 'openai_compatible', 'LLM_ROUTE_CHAT' => 'openai_compatible:own'], [], ['in_use openai_compatible "OpenAI-compatible" own at https://openai_compatible.settings.test'],
             ['openai_compatible' => ['model' => '']]];
         yield 'an Ollama server without an address' => [['LLM_BACKEND' => 'remote_ollama'], [], ['unused remote_ollama "Ollama" of-remote_ollama lacks LLM_REMOTE_OLLAMA_URL'], ['remote_ollama' => ['baseUrl' => '']]];
-        yield 'an address with a password and a key in it' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama at https://ai.example.com:8443/of/ours'],
-            ['remote_ollama' => ['baseUrl' => 'https://us:' . self::KEY . '@ai.example.com:8443/of/ours/?key=' . self::KEY . '#' . self::KEY]]];
-        yield 'an address that is none' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama'], ['remote_ollama' => ['baseUrl' => 'us:' . self::KEY . '@ai']]];
+        yield 'an address with a password and a key in it' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama at https://ai.example.com:8443/api/v1'],
+            ['remote_ollama' => ['baseUrl' => 'https://us:' . self::KEY . '@ai.example.com:8443/api/v1/?key=' . self::KEY . '#' . self::KEY]]];
+        yield 'an address that is none' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama at …'], ['remote_ollama' => ['baseUrl' => 'us:' . self::KEY . '@ai']]];
+        foreach ([
+            'a key in its path' => ['https://ai.example.com/' . self::KEY . '/v1', 'https://ai.example.com/…'],
+            'a path that ends as a plain one' => ['https://ai.example.com/of-ours/api', 'https://ai.example.com/…'],
+            'a path that goes on after a plain one' => ["https://ai.example.com/v1\n" . self::KEY, 'https://ai.example.com/…'],
+            'the paths that services have' => ['https://ai.example.com/compatible-mode/v1beta/openai', 'https://ai.example.com/compatible-mode/v1beta/openai'],
+            'a slash in its password' => ['https://us:12/' . self::KEY . '@ai.example.com', '…'],
+            'a question mark in its name' => ['https://' . self::KEY . '?x@ai.example.com', '…'],
+            'a second at-sign' => ['https://us:x@' . self::KEY . '/x@ai.example.com', '…'],
+            'no scheme' => ['ai.example.com:8080/v1', '…'],
+        ] as $case => [$address, $said]) {
+            yield "an address with {$case}" => [['LLM_BACKEND' => 'openai_compatible'], [], ["in_use openai_compatible \"OpenAI-compatible\" of-openai_compatible at {$said}"], ['openai_compatible' => ['baseUrl' => $address]]];
+        }
+        foreach ([
+            'anthropic' => ['Anthropic Claude', ['apiKey' => 'ANTHROPIC_API_KEY', 'baseUrl' => 'ANTHROPIC_BASE_URL', 'model' => 'ANTHROPIC_MODEL']],
+            'gemini' => ['Google Gemini', ['apiKey' => 'GEMINI_API_KEY', 'baseUrl' => 'GEMINI_BASE_URL', 'model' => 'GEMINI_MODEL']],
+            'remote_ollama' => ['Ollama', ['baseUrl' => 'LLM_REMOTE_OLLAMA_URL', 'model' => 'LLM_REMOTE_OLLAMA_MODEL']],
+            'local' => ['Ollama', ['baseUrl' => 'LLM_BASE_URL', 'model' => 'LLM_MODEL']],
+        ] as $name => [$title, $settings]) {
+            yield "{$name}, everything of which is empty" => [['LLM_BACKEND' => $name], [], ["unused {$name} \"{$title}\"  lacks " . implode(', ', $settings)], [$name => array_map(static fn (): string => ' ', $settings)]];
+        }
+        yield 'one that lacks the model only to answer, and picks the tool' => [['LLM_BACKEND' => 'openai_compatible', 'LLM_DECIDER_MODEL' => 'cheap', 'LLM_FALLBACK' => 'gemini'], [], [
+            'in_use openai_compatible "OpenAI-compatible" cheap at https://openai_compatible.settings.test', 'in_use gemini "Google Gemini" of-gemini',
+        ], ['openai_compatible' => ['model' => '']]];
 
         $gemini = new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key');
         yield 'a stored one in place of an Ollama nobody spoke of' => [['LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic']];
         yield 'a stored one in place of an Ollama that is named' => [['LLM_BACKEND' => 'local'], [$gemini], ["unused {$ollama}"]];
+        yield 'a stored one of the kind whose key the settings lack' => [['LLM_BACKEND' => 'gemini', 'LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic', 'unused gemini "Google Gemini" of-gemini lacks GEMINI_API_KEY'], ['gemini' => ['apiKey' => '']]];
+        yield 'a stored one whose key cannot be used' => [['LLM_FALLBACK' => 'anthropic'], [new LlmConnection('c1', 'gemini', 'Main', ['one'], keyIsUnusable: true)], ['in_use anthropic "Anthropic Claude" of-anthropic']];
+        yield 'a stored one, and one that another kept for a task with a model of its own' => [$claude + ['LLM_ROUTE_SEO' => 'anthropic:cheap'], [$gemini], ['in_use anthropic "Anthropic Claude" cheap']];
+        yield 'a stored one, and an Ollama that a task names' => [['LLM_ROUTE_SEO' => 'local'], [$gemini], ["in_use {$ollama}"]];
         yield 'a stored one answers instead' => [$claude, [$gemini], ['unused anthropic "Anthropic Claude" of-anthropic']];
         yield 'a stored one of the same kind does' => [['LLM_BACKEND' => 'gemini'], [$gemini], ['unused gemini "Google Gemini" of-gemini']];
         yield 'a stored one, and the reserves of the settings' => [$claude + ['LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic']];
@@ -156,6 +183,21 @@ final class ProvidersOfSettingsTest extends TestCase
 
         self::assertSame(['in_use anthropic "Anthropic Claude" of-anthropic', 'in_use gemini "Google Gemini" chosen'], array_map(self::said(...), $resolver->ofSettings(['chat'])));
         self::assertSame(['in_use anthropic "Anthropic Claude" of-anthropic'], array_map(self::said(...), $resolver->ofSettings()), 'of a task that nobody asked about nothing is said');
+    }
+
+    /** No setting names the Ollama then, and with a stored connection in use it is not asked by default either. */
+    #[Test]
+    public function an_ollama_that_the_administrator_chose_beside_a_stored_connection_is_told_of(): void
+    {
+        $resolver = $this->resolver([new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key')]);
+        self::set($resolver, 'routeOverride', new class() implements LlmRouteOverrideInterface {
+            public function members(string $route): ?array
+            {
+                return $route === 'chat' ? ['local'] : null;
+            }
+        });
+
+        self::assertSame(['in_use local "Ollama" of-local at https://local.settings.test'], array_map(self::said(...), $resolver->ofSettings(['chat', 'seo'])));
     }
 
     /** The log and system:doctor say why nobody can ask it; whoever answers instead is in use. */

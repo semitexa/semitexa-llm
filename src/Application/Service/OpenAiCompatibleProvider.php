@@ -134,7 +134,7 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, NamesMissi
 
     public function missingSettings(): array
     {
-        return array_keys(array_filter(['OPENAI_COMPATIBLE_BASE_URL' => trim($this->baseUrl), 'OPENAI_COMPATIBLE_MODEL' => $this->model], static fn (string $value): bool => $value === ''));
+        return array_keys(array_map(trim(...), ['OPENAI_COMPATIBLE_BASE_URL' => $this->baseUrl, 'OPENAI_COMPATIBLE_MODEL' => $this->model]), '', true);
     }
 
     /**

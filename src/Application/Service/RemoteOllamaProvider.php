@@ -124,7 +124,7 @@ final class RemoteOllamaProvider implements LlmProviderInterface, NamesMissingSe
 
     public function missingSettings(): array
     {
-        return trim($this->baseUrl) === '' ? ['LLM_REMOTE_OLLAMA_URL'] : [];
+        return array_keys(array_map(trim(...), ['LLM_REMOTE_OLLAMA_URL' => $this->baseUrl, 'LLM_REMOTE_OLLAMA_MODEL' => $this->model]), '', true);
     }
 
     public function refusal(?string $model = null): ?LlmFailure

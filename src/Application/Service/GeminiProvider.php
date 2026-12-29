@@ -222,7 +222,7 @@ final class GeminiProvider implements LlmProviderInterface, NamesMissingSettings
 
     public function missingSettings(): array
     {
-        return $this->apiKey === '' ? ['GEMINI_API_KEY'] : [];
+        return array_keys(array_map(trim(...), ['GEMINI_API_KEY' => $this->apiKey, 'GEMINI_BASE_URL' => $this->baseUrl, 'GEMINI_MODEL' => $this->model]), '', true);
     }
 
     public function refusal(?string $model = null): ?LlmFailure
