@@ -150,7 +150,7 @@ final class LlmProviderResolver
                         $provider = $picksTool ? $this->decider($name, $model, $connections) : self::switched($this->single($name, $connections), $model);
                         $isStored = $connections->serving($name) !== null;
                         if (!$isStored && !in_array($name, $told, true)) {
-                            $found->add($name, $provider, $connections === $now ? $standing : LlmStanding::Unused);
+                            $found->add($name, $provider, $connections === $now ? $standing : LlmStanding::Unused, $picksTool);
                         }
                         // One of a connection has its key and models there, whatever the settings lack.
                         $answers = $isStored ? !$provider instanceof UnavailableProvider : SettingsProviders::missingOf($provider) === [];

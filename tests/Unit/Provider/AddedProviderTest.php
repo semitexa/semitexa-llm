@@ -81,7 +81,7 @@ final class AddedProviderTest extends TestCase
         self::assertSame($model, $provider->model());
         $this->http->queue(HttpResponse::make(200, 'hello'));
         self::assertSame('hello', $provider->complete(new LlmRequest('', 'hi'))->content);
-        self::assertSame(['https://api.acme.test/v1/answers', 'Bearer key-of-settings'], $this->asked());
+        self::assertSame(['https://api.acme.test/llm/v2/answers', 'Bearer key-of-settings'], $this->asked());
         self::assertSame([], $this->log->entries);
     }
 
@@ -295,7 +295,7 @@ final class AddedProviderTest extends TestCase
         $acme = new AcmeProvider();
         $gemini = new GeminiProvider();
         $local = new LocalOllamaProvider();
-        foreach ([[$acme, ['baseUrl' => 'https://api.acme.test/v1', 'model' => 'medium', 'apiKey' => 'key-of-settings']], [$gemini, ['baseUrl' => 'https://gemini.test', 'model' => 'model-of-gemini', 'apiKey' => 'key-of-gemini', 'timeout' => 9, 'connectTimeout' => 2, 'maxRetries' => 0, 'contextCache' => false]], [$local, ['baseUrl' => 'local', 'model' => 'llama']]] as [$provider, $values]) {
+        foreach ([[$acme, ['baseUrl' => 'https://api.acme.test/llm/v2', 'model' => 'medium', 'apiKey' => 'key-of-settings']], [$gemini, ['baseUrl' => 'https://gemini.test', 'model' => 'model-of-gemini', 'apiKey' => 'key-of-gemini', 'timeout' => 9, 'connectTimeout' => 2, 'maxRetries' => 0, 'contextCache' => false]], [$local, ['baseUrl' => 'local', 'model' => 'llama']]] as [$provider, $values]) {
             foreach (['http' => $this->http] + $values as $property => $value) {
                 (new \ReflectionProperty($provider, $property))->setValue($provider, $value);
             }

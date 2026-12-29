@@ -20,6 +20,7 @@ use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
 use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Llm\Domain\Model\LlmSettingsProvider;
+use Semitexa\Llm\Tests\Fixtures\Provider\AcmeProvider;
 
 /** What the settings name, and whether it is asked: told to whoever looks at the stored connections and finds none. */
 final class ProvidersOfSettingsTest extends TestCase
@@ -123,6 +124,16 @@ final class ProvidersOfSettingsTest extends TestCase
             'a question mark in its name' => ['https://' . self::KEY . '?x@ai.example.com', '…'],
             'a second at-sign' => ['https://us:x@' . self::KEY . '/x@ai.example.com', '…'],
             'no scheme' => ['ai.example.com:8080/v1', '…'],
+            'a key for its scheme' => [self::KEY . 'https://ai.example.com/v1', '…'],
+            'another scheme' => [self::KEY . '://ai.example.com/v1', '…'],
+            'a query without its question mark' => ['https://ai.example.com&key=' . self::KEY, '…'],
+            'a key behind a space' => ['https://ai.example.com ' . self::KEY, '…'],
+            'an at-sign that is written in code' => ['https://us%3A' . self::KEY . '%40ai.example.com/v1', '…'],
+            'an at-sign in its query' => ['https://' . self::KEY . '/?to=us@ai.example.com', '…'],
+            'a port that is none' => ['https://ai.example.com:' . self::KEY, '…'],
+            'a number for its host, in capitals' => ['HTTP://[2001:DB8::1]:11434/v1/', 'HTTP://[2001:DB8::1]:11434/v1'],
+            'a name without a dot' => ['http://my_ollama-1:11434', 'http://my_ollama-1:11434'],
+            'a query alone' => ['https://ai.example.com?key=' . self::KEY, 'https://ai.example.com'],
         ] as $case => [$address, $said]) {
             yield "an address with {$case}" => [['LLM_BACKEND' => 'openai_compatible'], [], ["in_use openai_compatible \"OpenAI-compatible\" of-openai_compatible at {$said}"], ['openai_compatible' => ['baseUrl' => $address]]];
         }
@@ -135,7 +146,7 @@ final class ProvidersOfSettingsTest extends TestCase
             yield "{$name}, everything of which is empty" => [['LLM_BACKEND' => $name], [], ["unused {$name} \"{$title}\"  lacks " . implode(', ', $settings)], [$name => array_map(static fn (): string => ' ', $settings)]];
         }
         yield 'one that lacks the model only to answer, and picks the tool' => [['LLM_BACKEND' => 'openai_compatible', 'LLM_DECIDER_MODEL' => 'cheap', 'LLM_FALLBACK' => 'gemini'], [], [
-            'in_use openai_compatible "OpenAI-compatible" cheap at https://openai_compatible.settings.test', 'in_use gemini "Google Gemini" of-gemini',
+            'in_use openai_compatible "OpenAI-compatible" cheap at https://openai_compatible.settings.test lacks OPENAI_COMPATIBLE_MODEL', 'in_use gemini "Google Gemini" of-gemini',
         ], ['openai_compatible' => ['model' => '']]];
 
         $gemini = new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key');
@@ -225,6 +236,22 @@ final class ProvidersOfSettingsTest extends TestCase
         $told = $resolver->ofSettings(['chat']);
 
         self::assertSame(['acme', 'in_use', []], [$told[0]->name, $told[0]->standing->value, $told[0]->missing]);
+    }
+
+    /** Its public address is no secret, whatever words it is of; with a path of one's own it may be. */
+    #[Test]
+    public function the_public_address_of_a_provider_of_another_package_is_known_by_all_of_it(): void
+    {
+        putenv('LLM_BACKEND=acme');
+        $acme = new AcmeProvider();
+        self::set($acme, 'model', 'medium');
+        $resolver = new LlmProviderResolver();
+        self::set($resolver, 'providers', LlmProviderRegistry::of(['acme' => $acme]));
+
+        self::set($acme, 'baseUrl', AcmeProvider::type()->address);
+        self::assertSame(['in_use acme "Acme AI" medium'], array_map(self::said(...), $resolver->ofSettings()));
+        self::set($acme, 'baseUrl', AcmeProvider::type()->address . '/' . self::KEY);
+        self::assertSame(['in_use acme "Acme AI" medium at https://api.acme.test/…'], array_map(self::said(...), $resolver->ofSettings()));
     }
 
     private static function said(LlmSettingsProvider $one): string

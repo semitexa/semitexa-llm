@@ -19,6 +19,9 @@ final class SettingsProviders
     /** @var array<string, array{provider: LlmProviderInterface, models: list<string>, standing: LlmStanding, missing: list<string>}> by its name */
     private array $found = [];
 
+    /** `https`, whom to call it by, a host with a port, a path and what follows it; the second and the last are never said. */
+    private const PLAIN_ADDRESS = '~^(?<scheme>https?://)([^/?#]*@)?(?<site>([a-z0-9._-]+|\[[0-9a-f:.]+\])(:\d{1,5})?)(?<path>(/[^?#]*)?)(?<rest>([?#].*)?)$~is';
+
     /** Of an address only these parts of the path are said: any other may be a key. */
     private const PLAIN_PATH = '~^(/(v\d{1,2}(alpha|beta)?\d?|api|openai|ollama|inference|compatible-mode))*/?$~';
 
@@ -41,8 +44,11 @@ final class SettingsProviders
         return array_keys($this->found);
     }
 
-    /** @param LlmProviderInterface $provider on the model it is asked for */
-    public function add(string $name, LlmProviderInterface $provider, LlmStanding $standing): void
+    /**
+     * @param LlmProviderInterface $provider on the model it is asked for
+     * @param bool $picksTool whether it is asked to pick a tool; to answer otherwise, which is added first
+     */
+    public function add(string $name, LlmProviderInterface $provider, LlmStanding $standing, bool $picksTool): void
     {
         $missing = self::missingOf($provider);
         if ($missing === null) {
@@ -54,8 +60,8 @@ final class SettingsProviders
             'provider' => $provider,
             'models' => array_values(array_unique($models)),
             'standing' => $missing === [] && self::rank($standing) < self::rank($known['standing']) ? $standing : $known['standing'],
-            // A route may name the model that the settings do not.
-            'missing' => array_values(array_intersect($known['missing'], $missing)),
+            // A route may name the model that the settings do not. One for tools alone answers nobody.
+            'missing' => $picksTool ? $known['missing'] : array_values(array_intersect($known['missing'], $missing)),
         ];
     }
 
@@ -69,8 +75,8 @@ final class SettingsProviders
                 continue;
             }
             $type = $provider instanceof SupportsConnectionsInterface ? $provider::type() : null;
-            $address = self::address(trim($provider->baseUrl()));
-            $all[] = new LlmSettingsProvider($name, $type->title ?? ucfirst($provider->name()), $address === $type?->address ? '' : $address, $models, $standing, $missing);
+            $address = trim($provider->baseUrl());
+            $all[] = new LlmSettingsProvider($name, $type->title ?? ucfirst($provider->name()), $address === $type?->address ? '' : self::address($address), $models, $standing, $missing);
         }
         usort($all, static fn (LlmSettingsProvider $one, LlmSettingsProvider $other): int => self::rank($one->standing) <=> self::rank($other->standing));
 
@@ -105,14 +111,14 @@ final class SettingsProviders
     /** Where it is, without what an address can carry of a secret: a name with a password, a key in the path, a query. */
     private static function address(string $address): string
     {
-        $parts = parse_url($address);
-        // One that is not read as it was meant (an `@` left over, no scheme) may have the secret in any part of it.
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || substr_count($address, '@') !== (isset($parts['user']) ? 1 : 0)) {
-            return $address === '' ? '' : '…';
+        if ($address === '') {
+            return '';
         }
-        $path = $parts['path'] ?? '';
+        // One that is not read as it was meant (an `@` left over, a `&` behind the host) may have the secret in any part of it.
+        if (preg_match(self::PLAIN_ADDRESS, $address, $parts) !== 1 || str_contains($parts['path'] . $parts['rest'], '@')) {
+            return '…';
+        }
 
-        return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '')
-            . (preg_match(self::PLAIN_PATH, $path) === 1 ? rtrim($path, '/') : '/…');
+        return $parts['scheme'] . $parts['site'] . (preg_match(self::PLAIN_PATH, $parts['path']) === 1 ? rtrim($parts['path'], '/') : '/…');
     }
 }

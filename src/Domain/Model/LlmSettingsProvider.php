@@ -18,7 +18,7 @@ final readonly class LlmSettingsProvider
         /** @var list<string> those it is asked for, the main one first; [] when the settings name none */
         public array $models,
         public LlmStanding $standing,
-        /** @var list<string> names of the settings it cannot be asked without and that are empty */
+        /** @var list<string> names of the settings it cannot answer without and that are empty; one in use that lacks some only picks tools */
         public array $missing,
     ) {}
 }
