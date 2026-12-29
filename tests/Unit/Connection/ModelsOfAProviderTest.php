@@ -71,6 +71,8 @@ final class ModelsOfAProviderTest extends TestCase
         yield 'no answer' => [new HttpTransportException(HttpTransportKind::Timeout, 'GET', 'https://models.test/api', 'timed out'), LlmFailure::Timeout];
         yield 'a page of something else' => [HttpResponse::make(200, '<html>'), LlmFailure::Malformed];
         yield 'an answer without a list' => [HttpResponse::make(200, '{"status":"ok"}'), LlmFailure::Malformed];
+        yield 'an answer with nothing in it' => [HttpResponse::make(200, '{}'), LlmFailure::Malformed];
+        yield 'an object for its list' => [HttpResponse::make(200, '{"data":{},"models":{}}'), LlmFailure::Malformed];
         yield 'a list that is none' => [HttpResponse::make(200, '{"data":"none","models":"none"}'), LlmFailure::Malformed];
     }
 

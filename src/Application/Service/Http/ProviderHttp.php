@@ -77,14 +77,15 @@ final class ProviderHttp
         if ($answer['status'] !== 200) {
             return new LlmModelList([], $answer['failure'] ?? LlmFailure::fromHttp($answer['status'], '', $answer['body']));
         }
-        $decoded = json_decode($answer['body'], true);
-        $listed = is_array($decoded) ? $decoded[$list] ?? (array_is_list($decoded) ? $decoded : null) : null;
+        // Not as arrays: `{}`, which says nothing, would read as an empty list.
+        $decoded = json_decode($answer['body']);
+        $listed = is_object($decoded) ? $decoded->{$list} ?? null : $decoded;
         if (!is_array($listed)) {
             return new LlmModelList([], LlmFailure::Malformed);
         }
         $models = [];
         foreach ($listed as $one) {
-            [$name, $title] = is_array($one) ? $read($one) : [null, null];
+            [$name, $title] = is_object($one) ? $read((array) $one) : [null, null];
             if (!is_string($name) || preg_match('/^[\x21-\x7E]{1,100}$/D', $name) !== 1 || self::withoutKey($name, $key) !== $name) {
                 continue;
             }
