@@ -83,6 +83,19 @@ final class LlmProviderRegistry
         return (string) Environment::getEnvValue('LLM_BACKEND');
     }
 
+    /** The model that picks a tool or classifies on provider $name; the plain LLM_DECIDER_MODEL is of the one LLM_BACKEND names. Null = the provider's own. */
+    public function deciderModelOf(string $name): ?string
+    {
+        foreach (['LLM_DECIDER_MODEL_' . strtoupper($name), ...($name === $this->ofSettings() ? ['LLM_DECIDER_MODEL'] : [])] as $setting) {
+            $model = trim((string) Environment::getEnvValue($setting));
+            if ($model !== '') {
+                return $model;
+            }
+        }
+
+        return null;
+    }
+
     /** The provider called $name. When there is none to ask, one that fails each call and says why. */
     public function get(string $name): LlmProviderInterface
     {

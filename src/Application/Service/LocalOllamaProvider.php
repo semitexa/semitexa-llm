@@ -12,6 +12,7 @@ use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmRequest;
@@ -19,7 +20,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
 
 #[AsLlmProvider('local')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Local)]
-final class LocalOllamaProvider implements LlmProviderInterface
+final class LocalOllamaProvider implements LlmProviderInterface, NamesMissingSettingsInterface
 {
     #[Config(env: 'LLM_BASE_URL', default: 'http://127.0.0.1:11434')]
     protected string $baseUrl;
@@ -74,6 +75,11 @@ final class LocalOllamaProvider implements LlmProviderInterface
     public function model(): string
     {
         return $this->model;
+    }
+
+    public function missingSettings(): array
+    {
+        return array_keys(array_map(trim(...), ['LLM_BASE_URL' => $this->baseUrl, 'LLM_MODEL' => $this->model]), '', true);
     }
 
     public function healthCheck(): bool

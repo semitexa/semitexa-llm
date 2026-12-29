@@ -24,7 +24,7 @@ final class AcmeProvider implements LlmProviderInterface, SupportsConnectionsInt
 {
     use UsesConnection;
 
-    #[Config(env: 'ACME_URL', default: 'https://api.acme.test/v1')]
+    #[Config(env: 'ACME_URL', default: 'https://api.acme.test/llm/v2')]
     protected string $baseUrl;
 
     #[Config(env: 'ACME_MODEL', default: 'medium')]
@@ -38,7 +38,7 @@ final class AcmeProvider implements LlmProviderInterface, SupportsConnectionsInt
 
     public static function type(): LlmProviderType
     {
-        return new LlmProviderType('acme', 'Acme AI', 'https://api.acme.test/v1', 'medium', needsKey: true);
+        return new LlmProviderType('acme', 'Acme AI', 'https://api.acme.test/llm/v2', 'medium', needsKey: true);
     }
 
     public function name(): string

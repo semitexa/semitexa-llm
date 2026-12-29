@@ -10,6 +10,7 @@ use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\Connection\ConnectionsInUse;
+use Semitexa\Llm\Application\Service\Connection\SettingsProviders;
 use Semitexa\Llm\Application\Service\Connection\UnavailableProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
@@ -21,9 +22,11 @@ use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Enum\LlmStanding;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Llm\Domain\Model\LlmConnectionRefusal;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
+use Semitexa\Llm\Domain\Model\LlmSettingsProvider;
 
 /**
  * Selects the active LLM provider from the `LLM_BACKEND` env (`local`,
@@ -118,6 +121,46 @@ final class LlmProviderResolver
     public function types(): array
     {
         return $this->registry()->types();
+    }
+
+    /**
+     * The providers that the settings (.env) name, for whatever asks or for one of $routes, and whether each is asked
+     * now. For whoever lists the stored connections: an empty list would seem to say that nobody answers. Nobody is
+     * asked here, and of a key it is only told that there is none.
+     *
+     * @param list<string> $routes those the code asks by ({@see LlmRoutes::titles()})
+     * @return list<LlmSettingsProvider> those in use first
+     */
+    public function ofSettings(array $routes = []): array
+    {
+        $now = $this->connections();
+        $found = new SettingsProviders($routes, $now->serving(null) !== null);
+        // As it is; then those that would be asked with nothing stored, so that one is told of also when nobody asks it.
+        foreach ([$now, ConnectionsInUse::read(null, $this->registry(), null)] as $connections) {
+            $told = $connections === $now ? [] : $found->names();
+            $asked = array_map(fn (string $route): array => $this->specsOf($route, $connections), $routes);
+            if ($connections->serving(null) === null) {
+                array_unshift($asked, [$this->registry()->ofSettings()]);
+            }
+            foreach ($asked as $specs) {
+                $members = $this->parse($specs);
+                foreach ([false, true] as $picksTool) {
+                    $standing = LlmStanding::InUse;
+                    foreach ($members as [$name, $model]) {
+                        $provider = $picksTool ? $this->decider($name, $model, $connections) : self::switched($this->single($name, $connections), $model);
+                        $isStored = $connections->serving($name) !== null;
+                        if (!$isStored && !in_array($name, $told, true)) {
+                            $found->add($name, $provider, $connections === $now ? $standing : LlmStanding::Unused, $picksTool);
+                        }
+                        // One of a connection has its key and models there, whatever the settings lack.
+                        $answers = $isStored ? !$provider instanceof UnavailableProvider : SettingsProviders::missingOf($provider) === [];
+                        $standing = $answers ? LlmStanding::Reserve : $standing;
+                    }
+                }
+            }
+        }
+
+        return $found->all();
     }
 
     /**
@@ -222,7 +265,7 @@ final class LlmProviderResolver
         }
         $unknown = [];
         if ($specs === null || $this->parse($specs, $unknown) === []) {
-            $env = $own !== null ? '' : trim((string) Environment::getEnvValue('LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $name)), ''));
+            $env = $own !== null ? '' : trim((string) Environment::getEnvValue(LlmRoutes::settingOf($name), ''));
             $specs = $env !== '' ? explode(',', $env) : [];
         }
         if ($this->parse($specs, $unknown) === []) {
@@ -390,7 +433,7 @@ final class LlmProviderResolver
     {
         $kind = $connections->serving($backend)->provider ?? $backend ?? $this->registry()->ofSettings();
 
-        return self::switched(self::switched($this->single($backend, $connections), $model), $this->deciderModel($kind));
+        return self::switched(self::switched($this->single($backend, $connections), $model), $this->registry()->deciderModelOf($kind));
     }
 
     /**
@@ -483,21 +526,5 @@ final class LlmProviderResolver
     {
         // A test that gives its own provider (withProvider()) builds the resolver by hand; the container always injects it.
         return isset($this->providers) ? $this->providers : ($this->providers = LlmProviderRegistry::of([]));
-    }
-
-    private function deciderModel(string $backend): ?string
-    {
-        $candidates = ['LLM_DECIDER_MODEL_' . strtoupper($backend)];
-        if ($backend === $this->registry()->ofSettings()) {
-            $candidates[] = 'LLM_DECIDER_MODEL';
-        }
-        foreach ($candidates as $key) {
-            $model = Environment::getEnvValue($key);
-            if ($model !== null && trim($model) !== '') {
-                return trim($model);
-            }
-        }
-
-        return null;
     }
 }

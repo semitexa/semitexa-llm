@@ -13,6 +13,7 @@ use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
@@ -22,7 +23,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
 
 #[AsLlmProvider('remote_ollama')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::RemoteOllama)]
-final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnectionsInterface
+final class RemoteOllamaProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface
 {
     use UsesConnection;
 
@@ -119,6 +120,11 @@ final class RemoteOllamaProvider implements LlmProviderInterface, SupportsConnec
         $c->thinking = $thinking;
 
         return $c;
+    }
+
+    public function missingSettings(): array
+    {
+        return array_keys(array_map(trim(...), ['LLM_REMOTE_OLLAMA_URL' => $this->baseUrl, 'LLM_REMOTE_OLLAMA_MODEL' => $this->model]), '', true);
     }
 
     public function refusal(?string $model = null): ?LlmFailure
