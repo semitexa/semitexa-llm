@@ -10,6 +10,7 @@ use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\RetryPolicy;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmModelList;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
 /**
@@ -60,6 +61,39 @@ final class ProviderHttp
         return is_array($decoded) && isset($decoded[$field])
             ? ['failure' => null, 'answer' => $decoded]
             : ['failure' => LlmFailure::Malformed, 'answer' => []];
+    }
+
+    /**
+     * The models a provider lists at $url, each once. What is no name of a model, or repeats the key, is left out: the
+     * list is for a page, and whoever answers at an address of somebody's own may answer anything.
+     *
+     * @param array<string, string> $headers
+     * @param string $list what the list is called in the answer; one that is nothing but a list is taken too
+     * @param \Closure(array<array-key, mixed>): array{mixed, mixed} $read the name and the title of one of them
+     */
+    public static function models(HttpClientInterface $http, string $url, #[\SensitiveParameter] array $headers, string $list, #[\SensitiveParameter] string $key, \Closure $read): LlmModelList
+    {
+        $answer = self::get($http, $url, $headers, timeout: 15, connectTimeout: 5);
+        if ($answer['status'] !== 200) {
+            return new LlmModelList([], $answer['failure'] ?? LlmFailure::fromHttp($answer['status'], '', $answer['body']));
+        }
+        // Not as arrays: `{}`, which says nothing, would read as an empty list.
+        $decoded = json_decode($answer['body']);
+        $listed = is_object($decoded) ? $decoded->{$list} ?? null : $decoded;
+        if (!is_array($listed)) {
+            return new LlmModelList([], LlmFailure::Malformed);
+        }
+        $models = [];
+        foreach ($listed as $one) {
+            [$name, $title] = is_object($one) ? $read((array) $one) : [null, null];
+            if (!is_string($name) || preg_match('/^[\x21-\x7E]{1,100}$/D', $name) !== 1 || self::withoutKey($name, $key) !== $name) {
+                continue;
+            }
+            $title = is_string($title) && $title !== $name && mb_strlen($title) <= 100 && self::withoutKey($title, $key) === $title ? trim($title) : '';
+            $models['=' . $name] ??= ['name' => $name, 'title' => $title];
+        }
+
+        return new LlmModelList(array_values($models));
     }
 
     /**

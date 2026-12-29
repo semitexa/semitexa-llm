@@ -115,7 +115,7 @@ final class SettingsProviders
             return '';
         }
         // One that is not read as it was meant (an `@` left over, a `&` behind the host) may have the secret in any part of it.
-        if (preg_match(self::PLAIN_ADDRESS, $address, $parts) !== 1 || str_contains($parts['path'] . $parts['rest'], '@')) {
+        if (preg_match(self::PLAIN_ADDRESS, $address, $parts) !== 1 || preg_match('/@|%40/', $parts['path'] . $parts['rest']) === 1) {
             return '…';
         }
 

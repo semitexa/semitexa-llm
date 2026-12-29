@@ -129,6 +129,8 @@ final class ProvidersOfSettingsTest extends TestCase
             'a query without its question mark' => ['https://ai.example.com&key=' . self::KEY, '…'],
             'a key behind a space' => ['https://ai.example.com ' . self::KEY, '…'],
             'an at-sign that is written in code' => ['https://us%3A' . self::KEY . '%40ai.example.com/v1', '…'],
+            'an at-sign written in code behind a slash' => ['https://' . self::KEY . '/x%40ai.example.com/v1', '…'],
+            'a question mark in its name, and the at-sign in code' => ['https://' . self::KEY . '?x%40ai.example.com', '…'],
             'an at-sign in its query' => ['https://' . self::KEY . '/?to=us@ai.example.com', '…'],
             'a port that is none' => ['https://ai.example.com:' . self::KEY, '…'],
             'a number for its host, in capitals' => ['HTTP://[2001:DB8::1]:11434/v1/', 'HTTP://[2001:DB8::1]:11434/v1'],

@@ -13,12 +13,14 @@ use Semitexa\Llm\Application\Service\Http\ChatTurns;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\Http\ToolSchema;
 use Semitexa\Llm\Attribute\AsLlmProvider;
+use Semitexa\Llm\Domain\Contract\ListsModelsInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmModelList;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
@@ -43,7 +45,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * behind it fails (OpenRouter).
  */
 #[AsLlmProvider('openai_compatible')]
-final class OpenAiCompatibleProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface, TriesModelsInterface
+final class OpenAiCompatibleProvider implements LlmProviderInterface, NamesMissingSettingsInterface, ListsModelsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface, TriesModelsInterface
 {
     use UsesConnection;
 
@@ -165,6 +167,13 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, NamesMissi
 
         // Nothing in so plain a question can be wrong but the model: one that does not chat, or that the service names otherwise.
         return $failure === LlmFailure::BadRequest ? LlmFailure::Unconfigured : $failure;
+    }
+
+    public function models(): LlmModelList
+    {
+        return trim($this->baseUrl) === ''
+            ? new LlmModelList([], LlmFailure::Unconfigured)
+            : ProviderHttp::models($this->http(), $this->url('/models'), $this->headers(), 'data', $this->key(), static fn (array $one): array => [$one['id'] ?? null, $one['name'] ?? $one['display_name'] ?? null]);
     }
 
     public function complete(LlmRequest $request): LlmResponse

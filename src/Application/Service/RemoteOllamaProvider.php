@@ -12,18 +12,20 @@ use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Attribute\AsLlmProvider;
+use Semitexa\Llm\Domain\Contract\ListsModelsInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmModelList;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 
 #[AsLlmProvider('remote_ollama')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::RemoteOllama)]
-final class RemoteOllamaProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface
+final class RemoteOllamaProvider implements LlmProviderInterface, NamesMissingSettingsInterface, ListsModelsInterface, SupportsConnectionsInterface
 {
     use UsesConnection;
 
@@ -140,6 +142,13 @@ final class RemoteOllamaProvider implements LlmProviderInterface, NamesMissingSe
         $there = is_array($answer['models']) ? array_column($answer['models'], 'name') : [];
 
         return in_array($model, $there, true) || in_array($model . ':latest', $there, true) ? null : LlmFailure::Unconfigured;
+    }
+
+    public function models(): LlmModelList
+    {
+        return trim($this->baseUrl) === ''
+            ? new LlmModelList([], LlmFailure::Unconfigured)
+            : ProviderHttp::models($this->http(), $this->baseUrl . '/api/tags', [], 'models', '', static fn (array $one): array => [$one['name'] ?? null, null]);
     }
 
     public function complete(LlmRequest $request): LlmResponse
