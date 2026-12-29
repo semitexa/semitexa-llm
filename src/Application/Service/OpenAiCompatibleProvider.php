@@ -14,6 +14,7 @@ use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\Http\ToolSchema;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
@@ -42,7 +43,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * behind it fails (OpenRouter).
  */
 #[AsLlmProvider('openai_compatible')]
-final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface, TriesModelsInterface
+final class OpenAiCompatibleProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface, TriesModelsInterface
 {
     use UsesConnection;
 
@@ -129,6 +130,11 @@ final class OpenAiCompatibleProvider implements LlmProviderInterface, SupportsCo
         $c->model = $model;
 
         return $c;
+    }
+
+    public function missingSettings(): array
+    {
+        return array_keys(array_filter(['OPENAI_COMPATIBLE_BASE_URL' => trim($this->baseUrl), 'OPENAI_COMPATIBLE_MODEL' => $this->model], static fn (string $value): bool => $value === ''));
     }
 
     /**

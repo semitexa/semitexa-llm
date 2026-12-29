@@ -15,6 +15,7 @@ use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Application\Service\Http\ToolSchema;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
@@ -56,7 +57,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  */
 #[AsLlmProvider('anthropic')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Anthropic)]
-final class AnthropicProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
+final class AnthropicProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
     use UsesConnection;
 
@@ -171,6 +172,11 @@ final class AnthropicProvider implements LlmProviderInterface, SupportsConnectio
         $c->model = $model;
 
         return $c;
+    }
+
+    public function missingSettings(): array
+    {
+        return $this->apiKey === '' ? ['ANTHROPIC_API_KEY'] : [];
     }
 
     public function refusal(?string $model = null): ?LlmFailure

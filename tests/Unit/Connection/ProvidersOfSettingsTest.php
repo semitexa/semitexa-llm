@@ -1,0 +1,217 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Llm\Tests\Unit\Connection;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Http\Client\FakeHttpClient;
+use Semitexa\Llm\Application\Service\AnthropicProvider;
+use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
+use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Application\Service\LocalOllamaProvider;
+use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
+use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
+use Semitexa\Llm\Application\Service\ScriptedProvider;
+use Semitexa\Llm\Domain\Contract\LlmConnectionSourceInterface;
+use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
+use Semitexa\Llm\Domain\Model\LlmConnection;
+use Semitexa\Llm\Domain\Model\LlmSettingsProvider;
+
+/** What the settings name, and whether it is asked: told to whoever looks at the stored connections and finds none. */
+final class ProvidersOfSettingsTest extends TestCase
+{
+    private const KEY = 'made-up-key-of-the-settings';
+
+    private const NAMES = ['LLM_BACKEND', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_FALLBACK', 'LLM_ROUTE_CHAT', 'LLM_ROUTE_SEO', 'LLM_DECIDER_MODEL',
+        'LLM_DECIDER_MODEL_LOCAL', 'LLM_DECIDER_MODEL_ANTHROPIC', 'LLM_DECIDER_MODEL_GEMINI', 'LLM_DECIDER_MODEL_OPENAI_COMPATIBLE', 'LLM_DECIDER_MODEL_REMOTE_OLLAMA'];
+
+    /** @var array<string, string|false> */
+    private array $before = [];
+
+    private FakeHttpClient $http;
+
+    protected function setUp(): void
+    {
+        foreach (self::NAMES as $name) {
+            $this->before[$name] = getenv($name);
+            putenv($name . '='); // set and empty: the .env file is not read underneath
+        }
+        $this->http = new FakeHttpClient();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->before as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
+        }
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @param list<LlmConnection> $stored
+     * @param list<string> $expected
+     * @param array<string, array<string, string>> $with what the settings give a provider otherwise than here
+     */
+    #[Test]
+    #[DataProvider('settings')]
+    public function each_provider_of_the_settings_is_told_of_and_whether_it_is_asked(array $env, array $stored, array $expected, array $with = []): void
+    {
+        foreach ($env as $name => $value) {
+            putenv("{$name}={$value}");
+        }
+
+        $told = $this->resolver($stored, $with)->ofSettings(['chat', 'seo']);
+
+        self::assertSame($expected, array_map(self::said(...), $told));
+        self::assertSame([], $this->http->recorded(), 'nobody is asked for it');
+        // verify:accept-test-change where nobody is told of there is nothing to hold it, and the list above says so
+        self::assertStringNotContainsString(self::KEY, print_r($told, true));
+    }
+
+    /** @return iterable<string, array{0: array<string, string>, 1: list<LlmConnection>, 2: list<string>, 3?: array<string, array<string, string>>}> */
+    public static function settings(): iterable
+    {
+        $claude = ['LLM_BACKEND' => 'anthropic'];
+        yield 'one, and nothing stored' => [$claude, [], ['in_use anthropic "Anthropic Claude" of-anthropic']];
+        yield 'none, and an Ollama nobody spoke of' => [[], [], []];
+        yield 'a name nobody has' => [['LLM_BACKEND' => 'claude'], [], []];
+        yield 'an Ollama that is named' => [['LLM_BACKEND' => 'local'], [], ['in_use local "Ollama" of-local at https://local.settings.test']];
+        yield 'an Ollama whose address is' => [['LLM_BASE_URL' => 'http://ollama:11434'], [], ['in_use local "Ollama" of-local at https://local.settings.test']];
+        yield 'an Ollama whose model is' => [['LLM_MODEL' => 'gemma'], [], ['in_use local "Ollama" of-local at https://local.settings.test']];
+        yield 'one with reserves' => [$claude + ['LLM_FALLBACK' => 'gemini,local'], [], [
+            'in_use anthropic "Anthropic Claude" of-anthropic', 'reserve gemini "Google Gemini" of-gemini', 'reserve local "Ollama" of-local at https://local.settings.test',
+        ]];
+        yield 'a reserve behind an Ollama nobody spoke of answers itself' => [['LLM_FALLBACK' => 'gemini'], [], ['in_use gemini "Google Gemini" of-gemini']];
+        yield 'another one for a task' => [['LLM_BACKEND' => 'gemini', 'LLM_ROUTE_CHAT' => 'anthropic:strong,gemini:quick'], [], [
+            'in_use gemini "Google Gemini" of-gemini, quick', 'in_use anthropic "Anthropic Claude" strong',
+        ]];
+        yield 'a reserve of the last task, in use for the rest' => [['LLM_BACKEND' => 'gemini', 'LLM_ROUTE_SEO' => 'anthropic,gemini'], [], [
+            'in_use gemini "Google Gemini" of-gemini', 'in_use anthropic "Anthropic Claude" of-anthropic',
+        ]];
+        yield 'a cheaper model that picks the tool' => [$claude + ['LLM_DECIDER_MODEL' => 'cheap'], [], ['in_use anthropic "Anthropic Claude" of-anthropic, cheap']];
+        yield 'one without its key' => [$claude, [], ['unused anthropic "Anthropic Claude" of-anthropic lacks ANTHROPIC_API_KEY'], ['anthropic' => ['apiKey' => '']]];
+        yield 'the reserve of one without its key' => [$claude + ['LLM_FALLBACK' => 'gemini'], [], [
+            'in_use gemini "Google Gemini" of-gemini', 'unused anthropic "Anthropic Claude" of-anthropic lacks ANTHROPIC_API_KEY',
+        ], ['anthropic' => ['apiKey' => '']]];
+        yield 'none with a key' => [['LLM_BACKEND' => 'gemini'], [], ['unused gemini "Google Gemini" of-gemini lacks GEMINI_API_KEY'], ['gemini' => ['apiKey' => '']]];
+        yield 'a service without an address and a model' => [['LLM_BACKEND' => 'openai_compatible'], [], ['unused openai_compatible "OpenAI-compatible"  lacks OPENAI_COMPATIBLE_BASE_URL, OPENAI_COMPATIBLE_MODEL'],
+            ['openai_compatible' => ['baseUrl' => ' ', 'model' => '', 'apiKey' => '']]];
+        yield 'a service whose model the task names' => [['LLM_BACKEND' => 'openai_compatible', 'LLM_ROUTE_CHAT' => 'openai_compatible:own'], [], ['in_use openai_compatible "OpenAI-compatible" own at https://openai_compatible.settings.test'],
+            ['openai_compatible' => ['model' => '']]];
+        yield 'an Ollama server without an address' => [['LLM_BACKEND' => 'remote_ollama'], [], ['unused remote_ollama "Ollama" of-remote_ollama lacks LLM_REMOTE_OLLAMA_URL'], ['remote_ollama' => ['baseUrl' => '']]];
+        yield 'an address with a password and a key in it' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama at https://ai.example.com:8443/of/ours'],
+            ['remote_ollama' => ['baseUrl' => 'https://us:' . self::KEY . '@ai.example.com:8443/of/ours/?key=' . self::KEY . '#' . self::KEY]]];
+        yield 'an address that is none' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama'], ['remote_ollama' => ['baseUrl' => 'us:' . self::KEY . '@ai']]];
+
+        $gemini = new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key');
+        yield 'a stored one answers instead' => [$claude, [$gemini], ['unused anthropic "Anthropic Claude" of-anthropic']];
+        yield 'a stored one of the same kind does' => [['LLM_BACKEND' => 'gemini'], [$gemini], ['unused gemini "Google Gemini" of-gemini']];
+        yield 'a stored one, and the reserves of the settings' => [$claude + ['LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic']];
+        yield 'a stored one, and a task of the settings' => [['LLM_BACKEND' => 'gemini', 'LLM_ROUTE_SEO' => 'anthropic:cheap,gemini'], [$gemini], ['in_use anthropic "Anthropic Claude" cheap', 'unused gemini "Google Gemini" of-gemini']];
+        yield 'a site\'s own, which has no reserves' => [$claude + ['LLM_FALLBACK' => 'anthropic'], [new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key', owner: 'shop')], ['unused anthropic "Anthropic Claude" of-anthropic']];
+    }
+
+    /** While the stored ones cannot be read, nobody is asked by the settings either. */
+    #[Test]
+    public function connections_that_cannot_be_read_leave_the_settings_unused(): void
+    {
+        putenv('LLM_BACKEND=anthropic');
+        $resolver = $this->resolver([]);
+        self::set($resolver, 'connections', new class() implements LlmConnectionSourceInterface {
+            public function connections(): array
+            {
+                throw new \RuntimeException('The database is away.');
+            }
+        });
+
+        self::assertSame(['unused anthropic "Anthropic Claude" of-anthropic'], array_map(self::said(...), $resolver->ofSettings(['chat'])));
+    }
+
+    /** What the application itself names for a task is asked by the settings as well. */
+    #[Test]
+    public function a_provider_that_the_application_names_is_one_of_them(): void
+    {
+        putenv('LLM_BACKEND=anthropic');
+        $resolver = $this->resolver([]);
+        self::set($resolver, 'routeOverride', new class() implements LlmRouteOverrideInterface {
+            public function members(string $route): ?array
+            {
+                return $route === 'chat' ? ['gemini:chosen'] : null;
+            }
+        });
+
+        self::assertSame(['in_use anthropic "Anthropic Claude" of-anthropic', 'in_use gemini "Google Gemini" chosen'], array_map(self::said(...), $resolver->ofSettings(['chat'])));
+        self::assertSame(['in_use anthropic "Anthropic Claude" of-anthropic'], array_map(self::said(...), $resolver->ofSettings()), 'of a task that nobody asked about nothing is said');
+    }
+
+    /** The log and system:doctor say why nobody can ask it; whoever answers instead is in use. */
+    #[Test]
+    public function a_provider_that_two_classes_claim_is_not_told_of(): void
+    {
+        putenv('LLM_BACKEND=acme');
+        putenv('LLM_FALLBACK=gemini');
+        $resolver = $this->resolver([]);
+        $registry = (new \ReflectionProperty($resolver, 'providers'))->getValue($resolver);
+        self::assertInstanceOf(LlmProviderRegistry::class, $registry);
+        self::set($registry, 'broken', ['acme' => 'More than one class is the model provider "acme".']);
+
+        self::assertSame(['in_use gemini "Google Gemini" of-gemini'], array_map(self::said(...), $resolver->ofSettings(['chat'])));
+    }
+
+    /** One that says nothing of its settings is taken at its name. */
+    #[Test]
+    public function a_provider_of_another_package_is_told_of_too(): void
+    {
+        putenv('LLM_BACKEND=acme');
+        $resolver = new LlmProviderResolver();
+        self::set($resolver, 'providers', LlmProviderRegistry::of(['acme' => new ScriptedProvider([])]));
+
+        $told = $resolver->ofSettings(['chat']);
+
+        self::assertSame(['acme', 'in_use', []], [$told[0]->name, $told[0]->standing->value, $told[0]->missing]);
+    }
+
+    private static function said(LlmSettingsProvider $one): string
+    {
+        return "{$one->standing->value} {$one->name} \"{$one->title}\" " . implode(', ', $one->models)
+            . ($one->address === '' ? '' : ' at ' . $one->address) . ($one->missing === [] ? '' : ' lacks ' . implode(', ', $one->missing));
+    }
+
+    /**
+     * @param list<LlmConnection> $stored
+     * @param array<string, array<string, string>> $with
+     */
+    private function resolver(array $stored, array $with = []): LlmProviderResolver
+    {
+        $providers = ['local' => new LocalOllamaProvider(), 'remote_ollama' => new RemoteOllamaProvider(), 'gemini' => new GeminiProvider(), 'anthropic' => new AnthropicProvider(), 'openai_compatible' => new OpenAiCompatibleProvider()];
+        foreach ($providers as $name => $provider) {
+            $address = $provider instanceof GeminiProvider || $provider instanceof AnthropicProvider ? $provider::type()->address : "https://{$name}.settings.test";
+            $of = ($with[$name] ?? []) + ['http' => $this->http, 'baseUrl' => $address, 'model' => 'of-' . $name] + (property_exists($provider, 'apiKey') ? ['apiKey' => self::KEY] : []);
+            foreach ($of as $property => $value) {
+                self::set($provider, $property, $value);
+            }
+        }
+        $resolver = new LlmProviderResolver();
+        self::set($resolver, 'providers', LlmProviderRegistry::of($providers));
+        self::set($resolver, 'connections', new class($stored) implements LlmConnectionSourceInterface {
+            /** @param list<LlmConnection> $stored */
+            public function __construct(private readonly array $stored) {}
+
+            public function connections(): array
+            {
+                return $this->stored;
+            }
+        });
+
+        return $resolver;
+    }
+
+    private static function set(object $target, string $property, mixed $value): void
+    {
+        (new \ReflectionProperty($target, $property))->setValue($target, $value);
+    }
+}

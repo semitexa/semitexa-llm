@@ -10,6 +10,7 @@ use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\Connection\ConnectionsInUse;
+use Semitexa\Llm\Application\Service\Connection\SettingsProviders;
 use Semitexa\Llm\Application\Service\Connection\UnavailableProvider;
 use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
@@ -21,9 +22,11 @@ use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Contract\TriesModelsInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Enum\LlmStanding;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Llm\Domain\Model\LlmConnectionRefusal;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
+use Semitexa\Llm\Domain\Model\LlmSettingsProvider;
 
 /**
  * Selects the active LLM provider from the `LLM_BACKEND` env (`local`,
@@ -118,6 +121,41 @@ final class LlmProviderResolver
     public function types(): array
     {
         return $this->registry()->types();
+    }
+
+    /**
+     * The providers that the settings (.env) name, for whatever asks or for one of $routes, and whether each is asked
+     * now. For whoever lists the stored connections: an empty list would seem to say that nobody answers. Nobody is
+     * asked here, and of a key it is only told that there is none.
+     *
+     * @param list<string> $routes those the code asks by ({@see LlmRoutes::titles()})
+     * @return list<LlmSettingsProvider> those in use first
+     */
+    public function ofSettings(array $routes = []): array
+    {
+        $found = new SettingsProviders($this->registry());
+        $now = $this->connections();
+        // As it would be with nothing stored, so that a provider is told of also when nobody asks it; then as it is.
+        foreach ([ConnectionsInUse::read(null, $this->registry(), null), $now] as $connections) {
+            $asked = array_map(fn (string $route): array => $this->specsOf($route, $connections), $routes);
+            if ($connections->serving(null) === null) {
+                array_unshift($asked, [$this->registry()->ofSettings()]);
+            }
+            foreach ($asked as $specs) {
+                $standing = LlmStanding::InUse;
+                foreach ($this->parse($specs) as [$name, $model]) {
+                    $answers = $connections->serving($name) !== null || $found->add(
+                        $name,
+                        self::switched($this->single($name, $connections), $model),
+                        $this->decider($name, $model, $connections)->model(),
+                        $connections === $now ? $standing : LlmStanding::Unused,
+                    );
+                    $standing = $answers ? LlmStanding::Reserve : $standing;
+                }
+            }
+        }
+
+        return $found->all();
     }
 
     /**
@@ -390,7 +428,7 @@ final class LlmProviderResolver
     {
         $kind = $connections->serving($backend)->provider ?? $backend ?? $this->registry()->ofSettings();
 
-        return self::switched(self::switched($this->single($backend, $connections), $model), $this->deciderModel($kind));
+        return self::switched(self::switched($this->single($backend, $connections), $model), $this->registry()->deciderModelOf($kind));
     }
 
     /**
@@ -483,21 +521,5 @@ final class LlmProviderResolver
     {
         // A test that gives its own provider (withProvider()) builds the resolver by hand; the container always injects it.
         return isset($this->providers) ? $this->providers : ($this->providers = LlmProviderRegistry::of([]));
-    }
-
-    private function deciderModel(string $backend): ?string
-    {
-        $candidates = ['LLM_DECIDER_MODEL_' . strtoupper($backend)];
-        if ($backend === $this->registry()->ofSettings()) {
-            $candidates[] = 'LLM_DECIDER_MODEL';
-        }
-        foreach ($candidates as $key) {
-            $model = Environment::getEnvValue($key);
-            if ($model !== null && trim($model) !== '') {
-                return trim($model);
-            }
-        }
-
-        return null;
     }
 }

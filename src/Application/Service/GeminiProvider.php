@@ -14,6 +14,7 @@ use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Attribute\AsLlmProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
@@ -61,7 +62,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  */
 #[AsLlmProvider('gemini')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Gemini)]
-final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
+final class GeminiProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
     use UsesConnection;
 
@@ -217,6 +218,11 @@ final class GeminiProvider implements LlmProviderInterface, SupportsConnectionsI
         $c->model = $model;
 
         return $c;
+    }
+
+    public function missingSettings(): array
+    {
+        return $this->apiKey === '' ? ['GEMINI_API_KEY'] : [];
     }
 
     public function refusal(?string $model = null): ?LlmFailure

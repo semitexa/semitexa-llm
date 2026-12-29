@@ -54,6 +54,7 @@ A site with a connection of its own is served by it alone, on every route and fo
 - `$resolver->types()` names the kinds a connection can be made to: `gemini`, `anthropic`, `remote_ollama`, `openai_compatible` and those other packages add. A connection to a kind no installed package has fails each call and says so.
 - A route can have a model of its own (`LlmConnection::$routes`, route => one of the connection's models): `route('seo')` then asks that model through the same connection, whatever `LLM_ROUTE_SEO` says; every other route, and `provider()`, ask the first. A class that asks by a route says so with `#[AsksLlmRoute('seo', title: 'Texts for search engines')]`; `LlmRoutes::titles()` lists what a model can be chosen for.
 - The key is in no dump, export or JSON of an `LlmConnection`, and it is taken out of any failure that quotes it, also where a service shows only its ends (`sk-...wxyz`).
+- `$resolver->ofSettings($routes)` names the providers of `.env` with their models and whether each is asked now (`in_use`, `reserve`, `unused`), so that a page that lists the stored connections can say who answers when there are none. It asks nobody, and of a key it says only that a setting is empty.
 - What a worker remembers (a model set aside after a failure, Gemini's cached prefixes) is kept for each connection by itself.
 
 ## A provider of your own
@@ -92,6 +93,7 @@ The attribute makes the class a container service, and its name then works where
 - `withModel(string $model): static`: a route may name one of its models, and `LLM_DECIDER_MODEL_ACME` counts. It returns `$this` for a model the connection does not have (`mayAsk()`).
 - `withoutRetries(): static`: with a reserve behind it, it hands over at the first failure.
 - `TriesModelsInterface`: `refusal()` may be asked before every call, so it has to be free and quick. A provider that has to ask a model something to tell whether it serves does that in `trial()`, which `check()` calls once for each model before a connection is stored.
+- `NamesMissingSettingsInterface`: it says, without asking anybody, which of its settings are empty that it cannot be asked without (`ACME_API_KEY`). A provider that does not say it is taken for one that lacks nothing.
 
 `ProviderHttp` sends the request, tells a refused key from a server in trouble, and takes the key out of what a failure quotes.
 
