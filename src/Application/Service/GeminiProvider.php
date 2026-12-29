@@ -13,12 +13,14 @@ use Semitexa\Core\Http\Client\HttpClientInterface;
 use Semitexa\Llm\Application\Service\Connection\UsesConnection;
 use Semitexa\Llm\Application\Service\Http\ProviderHttp;
 use Semitexa\Llm\Attribute\AsLlmProvider;
+use Semitexa\Llm\Domain\Contract\ListsModelsInterface;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsToolCallingInterface;
 use Semitexa\Llm\Domain\Enum\LlmBackend;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmModelList;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
@@ -62,7 +64,7 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  */
 #[AsLlmProvider('gemini')]
 #[SatisfiesServiceContract(of: LlmProviderInterface::class, factoryKey: LlmBackend::Gemini)]
-final class GeminiProvider implements LlmProviderInterface, NamesMissingSettingsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
+final class GeminiProvider implements LlmProviderInterface, NamesMissingSettingsInterface, ListsModelsInterface, SupportsConnectionsInterface, SupportsToolCallingInterface
 {
     use UsesConnection;
 
@@ -232,6 +234,19 @@ final class GeminiProvider implements LlmProviderInterface, NamesMissingSettings
         }
 
         return ProviderHttp::probe($this->http(), $this->baseUrl . '/models/' . rawurlencode($model ?? $this->model), $this->headers(), 'name')['failure'];
+    }
+
+    public function models(): LlmModelList
+    {
+        if ($this->key() === '') {
+            return new LlmModelList([], LlmFailure::Unconfigured);
+        }
+
+        return ProviderHttp::models($this->http(), $this->baseUrl . '/models?pageSize=1000', $this->headers(), 'models', $this->key(), static fn (array $one): array => [
+            // One that only makes vectors or pictures is asked by another method.
+            in_array('generateContent', (array) ($one['supportedGenerationMethods'] ?? ['generateContent']), true) && is_string($one['name'] ?? null) ? preg_replace('~^models/~', '', $one['name']) : null,
+            $one['displayName'] ?? null,
+        ]);
     }
 
     public function complete(LlmRequest $request): LlmResponse
