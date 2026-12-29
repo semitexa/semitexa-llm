@@ -19,6 +19,12 @@ final class LlmRoutes
     /** @var array<string, string>|null null = not read yet */
     private ?array $titles = null;
 
+    /** The setting that names the models of $route. */
+    public static function settingOf(string $route): string
+    {
+        return 'LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $route));
+    }
+
     /**
      * Empty also while the classes cannot be looked for (a worker told to leave stops half way); the next question
      * looks again then. So a route that is missing here says nothing of a model already chosen for it.

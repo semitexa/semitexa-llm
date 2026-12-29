@@ -133,7 +133,7 @@ final class LlmProviderResolver
      */
     public function ofSettings(array $routes = []): array
     {
-        $found = new SettingsProviders($this->registry());
+        $found = new SettingsProviders($routes);
         $now = $this->connections();
         // As it would be with nothing stored, so that a provider is told of also when nobody asks it; then as it is.
         foreach ([ConnectionsInUse::read(null, $this->registry(), null), $now] as $connections) {
@@ -260,7 +260,7 @@ final class LlmProviderResolver
         }
         $unknown = [];
         if ($specs === null || $this->parse($specs, $unknown) === []) {
-            $env = $own !== null ? '' : trim((string) Environment::getEnvValue('LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $name)), ''));
+            $env = $own !== null ? '' : trim((string) Environment::getEnvValue(LlmRoutes::settingOf($name), ''));
             $specs = $env !== '' ? explode(',', $env) : [];
         }
         if ($this->parse($specs, $unknown) === []) {

@@ -85,7 +85,15 @@ final class ProvidersOfSettingsTest extends TestCase
         yield 'one with reserves' => [$claude + ['LLM_FALLBACK' => 'gemini,local'], [], [
             'in_use anthropic "Anthropic Claude" of-anthropic', 'reserve gemini "Google Gemini" of-gemini', 'reserve local "Ollama" of-local at https://local.settings.test',
         ]];
-        yield 'a reserve behind an Ollama nobody spoke of answers itself' => [['LLM_FALLBACK' => 'gemini'], [], ['in_use gemini "Google Gemini" of-gemini']];
+        $ollama = 'local "Ollama" of-local at https://local.settings.test';
+        $gemini = 'gemini "Google Gemini" of-gemini';
+        yield 'a reserve behind an Ollama nobody spoke of, which is asked first all the same' => [['LLM_FALLBACK' => 'gemini'], [], ["in_use {$ollama}", "reserve {$gemini}"]];
+        yield 'one of a single task beside it' => [['LLM_ROUTE_SEO' => 'gemini'], [], ["in_use {$ollama}", "in_use {$gemini}"]];
+        yield 'an Ollama that a task names' => [['LLM_ROUTE_CHAT' => ' Local '], [], ["in_use {$ollama}"]];
+        yield 'an Ollama that a task names with a model, which only LLM_MODEL changes' => [['LLM_ROUTE_CHAT' => 'local:strong'], [], ["in_use {$ollama}"]];
+        yield 'an Ollama that a task names first' => [['LLM_ROUTE_CHAT' => 'local,gemini'], [], ["in_use {$ollama}", "reserve {$gemini}"]];
+        yield 'an Ollama that is a reserve by name' => [['LLM_FALLBACK' => 'local'], [], ["in_use {$ollama}"]];
+        yield 'a name that only begins like it' => [['LLM_FALLBACK' => 'locally'], [], []];
         yield 'another one for a task' => [['LLM_BACKEND' => 'gemini', 'LLM_ROUTE_CHAT' => 'anthropic:strong,gemini:quick'], [], [
             'in_use gemini "Google Gemini" of-gemini, quick', 'in_use anthropic "Anthropic Claude" strong',
         ]];
@@ -108,6 +116,8 @@ final class ProvidersOfSettingsTest extends TestCase
         yield 'an address that is none' => [['LLM_BACKEND' => 'remote_ollama'], [], ['in_use remote_ollama "Ollama" of-remote_ollama'], ['remote_ollama' => ['baseUrl' => 'us:' . self::KEY . '@ai']]];
 
         $gemini = new LlmConnection('c1', 'gemini', 'Main', ['one'], key: 'made-up-key');
+        yield 'a stored one in place of an Ollama nobody spoke of' => [['LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic']];
+        yield 'a stored one in place of an Ollama that is named' => [['LLM_BACKEND' => 'local'], [$gemini], ["unused {$ollama}"]];
         yield 'a stored one answers instead' => [$claude, [$gemini], ['unused anthropic "Anthropic Claude" of-anthropic']];
         yield 'a stored one of the same kind does' => [['LLM_BACKEND' => 'gemini'], [$gemini], ['unused gemini "Google Gemini" of-gemini']];
         yield 'a stored one, and the reserves of the settings' => [$claude + ['LLM_FALLBACK' => 'anthropic'], [$gemini], ['reserve anthropic "Anthropic Claude" of-anthropic']];

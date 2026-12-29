@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Llm\Application\Service\Connection;
 
 use Semitexa\Core\Environment;
-use Semitexa\Llm\Application\Service\LlmProviderRegistry;
+use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Contract\NamesMissingSettingsInterface;
 use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
@@ -19,7 +19,8 @@ final class SettingsProviders
     /** @var array<string, array{provider: LlmProviderInterface, models: list<string>, standing: LlmStanding, missing: list<string>}> by its name */
     private array $found = [];
 
-    public function __construct(private readonly LlmProviderRegistry $providers) {}
+    /** @param list<string> $routes those whose settings are looked at */
+    public function __construct(private readonly array $routes) {}
 
     /**
      * @param LlmProviderInterface $provider on the model it is asked for
@@ -28,7 +29,7 @@ final class SettingsProviders
      */
     public function add(string $name, LlmProviderInterface $provider, string $decider, LlmStanding $standing): bool
     {
-        if ($provider instanceof UnavailableProvider || $this->isNobodysChoice($name)) {
+        if ($provider instanceof UnavailableProvider) {
             return false;
         }
         $missing = $provider instanceof NamesMissingSettingsInterface ? $provider->missingSettings() : [];
@@ -49,7 +50,11 @@ final class SettingsProviders
     public function all(): array
     {
         $all = [];
+        $isHidden = $this->isOllamaNobodysChoice();
         foreach ($this->found as $name => ['provider' => $provider, 'models' => $models, 'standing' => $standing, 'missing' => $missing]) {
+            if ($name === LlmBackend::Local->value && $isHidden) {
+                continue;
+            }
             $type = $provider instanceof SupportsConnectionsInterface ? $provider::type() : null;
             $address = self::address($provider->baseUrl());
             $all[] = new LlmSettingsProvider($name, $type->title ?? ucfirst($provider->name()), $address === $type?->address ? '' : $address, $models, $standing, $missing);
@@ -59,13 +64,23 @@ final class SettingsProviders
         return $all;
     }
 
-    /** An Ollama beside the application is asked when the settings say nothing at all; whether there is one, nobody has said. */
-    private function isNobodysChoice(string $name): bool
+    /**
+     * An Ollama beside the application is asked first where LLM_BACKEND names nobody; whether there is one, nobody has
+     * said. It is told of when something stands behind it or beside it, which would seem to answer alone otherwise.
+     */
+    private function isOllamaNobodysChoice(): bool
     {
-        return $name === LlmBackend::Local->value
-            && $this->providers->ofSettings() === $name
-            && LlmProviderRegistry::setting() !== $name
-            && trim((string) Environment::getEnvValue('LLM_BASE_URL') . (string) Environment::getEnvValue('LLM_MODEL')) === '';
+        $local = LlmBackend::Local->value;
+        if (trim((string) Environment::getEnvValue('LLM_BASE_URL') . (string) Environment::getEnvValue('LLM_MODEL')) !== '') {
+            return false;
+        }
+        foreach (['LLM_BACKEND', 'LLM_FALLBACK', ...array_map(LlmRoutes::settingOf(...), $this->routes)] as $setting) {
+            if (preg_match('/(^|,)\s*' . $local . '\s*(:|,|$)/i', (string) Environment::getEnvValue($setting)) === 1) {
+                return false;
+            }
+        }
+
+        return count($this->found) === 1 || ($this->found[$local]['standing'] ?? null) === LlmStanding::Unused;
     }
 
     private static function rank(LlmStanding $standing): int
