@@ -146,6 +146,10 @@ final class LlmFailureTest extends TestCase
         $worker1->bench('anthropic:' . str_repeat('m', 100), 300);
         self::assertTrue($worker2->isBenched('anthropic:' . str_repeat('m', 100)), 'a key longer than a table key still works');
 
+        self::assertFalse($worker2->isSilent('anthropic:' . str_repeat('m', 100)));
+        $worker1->bench('ollama:gemma', 30, silent: true);
+        self::assertTrue($worker2->isSilent('ollama:gemma'), 'why, too: it gave no answer');
+
         $worker2->reset();
         self::assertFalse($worker1->isBenched('anthropic:' . str_repeat('m', 100)), 'a reset reaches every worker');
         self::assertFalse($worker1->isBenched('x', time()), 'an unknown model is not set aside');

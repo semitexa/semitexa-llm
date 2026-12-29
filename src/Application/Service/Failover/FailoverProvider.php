@@ -25,7 +25,10 @@ use Semitexa\Llm\Domain\Model\LlmResponse;
  * at all (a timeout, an unreachable host) is set aside for
  * LLM_BENCH_TRANSIENT_SECONDS, so the next calls do not each wait out the
  * same timeout. When every model is set aside they are asked anyway, in
- * order — set aside is a guess, silence is not an answer.
+ * order — set aside is a guess, silence is not an answer. So when those that
+ * were ready have failed, the ones set aside for a refusal are asked last:
+ * somebody may have paid meanwhile. One that did not answer is not waited for
+ * again. A model that answers is set aside no longer.
  *
  * A request with tools goes only to models that take tools
  * (SupportsToolCallingInterface); the others would answer in text that the
@@ -163,7 +166,8 @@ final class FailoverProvider implements LlmProviderInterface
         $tried = [];
         $reasons = [];
         $last = null;
-        foreach ($this->order($request) as $provider) {
+        $failed = '';
+        foreach ($this->order($request) as [$provider, $setAside, $again]) {
             $key = self::key($provider);
             try {
                 $response = $provider->complete($request);
@@ -181,6 +185,9 @@ final class FailoverProvider implements LlmProviderInterface
                 return $response->withServedBy($key);
             }
             if ($response->success) {
+                if ($setAside) {
+                    $this->health->reset(self::benchKey($provider));
+                }
                 if ($tried !== []) {
                     $this->logger?->info('llm.failover.served', ['by' => $key, 'after' => $tried]);
                 }
@@ -198,7 +205,7 @@ final class FailoverProvider implements LlmProviderInterface
                 default => 0,
             };
             if ($bench > 0) {
-                $this->health->bench(self::benchKey($provider), $bench);
+                $this->health->bench(self::benchKey($provider), $bench, silent: $response->failure?->isUnreachable() === true);
             }
             $this->logger?->warning('llm.failover', [
                 'from' => $key,
@@ -208,7 +215,11 @@ final class FailoverProvider implements LlmProviderInterface
             ]);
             $tried[] = $key;
             $reasons[] = $key . ': ' . ($response->failure->value ?? 'failed');
-            $last = $response;
+            // One asked again refuses as it did before: whether to try once more is said by the last that was ready.
+            if ($last === null || !$again) {
+                $last = $response;
+                $failed = $key;
+            }
         }
 
         // order() is never empty, so the loop ran. The last failure, with
@@ -219,15 +230,16 @@ final class FailoverProvider implements LlmProviderInterface
             error: $last->error . (count($reasons) > 1 ? ' [' . implode('; ', $reasons) . ']' : ''),
             latencyMs: $last->latencyMs,
             failure: $last->failure,
-            servedBy: $tried[count($tried) - 1],
+            servedBy: $failed,
         );
     }
 
     /**
-     * Who is asked, in turn: those that can take the request and are not set
-     * aside; when every one of them is set aside, all of them.
+     * Who is asked, in turn, whether it is set aside, and whether it is asked only because the ready ones failed: those
+     * that can take the request and are not set aside, then those set aside for a refusal; when every one is set aside,
+     * all of them.
      *
-     * @return non-empty-list<LlmProviderInterface>
+     * @return non-empty-list<array{LlmProviderInterface, bool, bool}>
      */
     private function order(LlmRequest $request): array
     {
@@ -238,9 +250,18 @@ final class FailoverProvider implements LlmProviderInterface
                 $able = $withTools;
             }
         }
-        $ready = array_values(array_filter($able, fn (LlmProviderInterface $p): bool => !$this->health->isBenched(self::benchKey($p))));
+        // Told apart once: one set aside or let back meanwhile would be asked twice, or by nobody.
+        $ready = $again = [];
+        foreach ($able as $provider) {
+            $key = self::benchKey($provider);
+            if (!$this->health->isBenched($key)) {
+                $ready[] = [$provider, false, false];
+            } elseif (!$this->health->isSilent($key)) {
+                $again[] = [$provider, true, true];
+            }
+        }
 
-        return $ready !== [] ? $ready : $able;
+        return $ready !== [] ? [...$ready, ...$again] : array_map(static fn (LlmProviderInterface $p): array => [$p, true, false], $able);
     }
 
     /** What LlmResponse::$servedBy names: `<provider>:<model>`. */

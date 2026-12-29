@@ -31,7 +31,7 @@ final class LlmProviderHealth
     #[WorkerState('Shared Swoole table created in the master before the fork and installed once per worker at start; its rows are keyed by a model hash, never by a request.')]
     private ?Table $table = null;
 
-    /** @var array<string, int> key hash → unix time the bench ends */
+    /** @var array<string, array{until: int, silent: int}> key hash → unix time the bench ends, and whether for giving no answer */
     private array $local = [];
 
     /** Created in the master, before the workers fork (CreateLlmHealthTableListener). */
@@ -39,6 +39,7 @@ final class LlmProviderHealth
     {
         $table = new Table(self::ROWS);
         $table->column('until', Table::TYPE_INT);
+        $table->column('silent', Table::TYPE_INT, 1);
         $table->create();
 
         return $table;
@@ -65,26 +66,27 @@ final class LlmProviderHealth
         return ctype_digit($value) ? min((int) $value, 3600) : 30;
     }
 
-    public function bench(string $key, int $seconds, ?int $now = null): void
+    /** @param bool $silent it gave no answer at all: asked again soon, it would be waited out again */
+    public function bench(string $key, int $seconds, ?int $now = null, bool $silent = false): void
     {
         if ($seconds <= 0) {
             return;
         }
-        $until = ($now ?? time()) + $seconds;
+        $row = ['until' => ($now ?? time()) + $seconds, 'silent' => (int) $silent];
         $id = self::id($key);
         $table = $this->table;
         if ($table !== null) {
-            if (!@$table->set($id, ['until' => $until])) {
+            if (!@$table->set($id, $row)) {
                 // Full: drop what has expired and try once more. Still full,
                 // the bench is forgotten — the model is asked as before,
                 // never wrongly skipped.
                 $this->sweep($now ?? time());
-                @$table->set($id, ['until' => $until]);
+                @$table->set($id, $row);
             }
 
             return;
         }
-        $this->local[$id] = $until;
+        $this->local[$id] = $row;
     }
 
     public function isBenched(string $key, ?int $now = null): bool
@@ -92,9 +94,17 @@ final class LlmProviderHealth
         $id = self::id($key);
         $until = $this->table !== null
             ? (int) ($this->table->get($id, 'until') ?: 0)
-            : ($this->local[$id] ?? 0);
+            : ($this->local[$id]['until'] ?? 0);
 
         return $until > ($now ?? time());
+    }
+
+    /** Whether a model that is set aside is so for giving no answer, rather than for what it answered. */
+    public function isSilent(string $key): bool
+    {
+        $id = self::id($key);
+
+        return ($this->table !== null ? $this->table->get($id, 'silent') : $this->local[$id]['silent'] ?? 0) === 1;
     }
 
     /**
