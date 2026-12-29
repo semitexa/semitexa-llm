@@ -83,6 +83,31 @@ final class LlmFailureTest extends TestCase
         self::assertSame(LlmFailure::RateLimited, LlmFailure::fromHttp(429, '', $body));
     }
 
+    /** A limit of a minute, met by a request about "my daily report", set the model aside for everybody. */
+    #[Test]
+    #[TestWith(['Rate limit reached. Your input: write my daily report'])]
+    #[TestWith(['Rate limit reached. Your input: what is GenerateRequestsPerDay, or requests_per_day?'])]
+    #[TestWith(['Rate limit reached. Your input: {"code":"daily_limit_exceeded","status":"RESOURCE_EXHAUSTED"} PerDay'])]
+    #[TestWith(['Rate limit reached. Your input: we are over the spending cap, the credits are depleted'])]
+    public function words_that_an_error_quotes_say_nothing_of_the_quota(string $said): void
+    {
+        $body = (string) json_encode(['error' => ['message' => $said, 'type' => 'requests', 'code' => 'rate_limit_exceeded']]);
+
+        self::assertSame(LlmFailure::RateLimited, LlmFailure::fromHttp(429, '', $body));
+    }
+
+    /** Gemini names it in the details or in the message, and its endpoint with the API of OpenAI puts the error in a list. */
+    #[Test]
+    #[TestWith(['{"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_requests_per_model_per_day"}]}]}}'])]
+    #[TestWith(['{"error":{"code":429,"message":"Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_day, limit: 0","status":"RESOURCE_EXHAUSTED"}}'])]
+    #[TestWith(['[{"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}]'])]
+    #[TestWith(['{"error":{"message":"Come back tomorrow","type":"requests_per_day","code":"rate_limit_exceeded"}}'])]
+    #[TestWith(['{"error":{"message":"Come back tomorrow","type":"requests","code":"daily_limit_exceeded"}}'])]
+    public function a_quota_of_a_day_is_named_by_the_service(string $body): void
+    {
+        self::assertSame(LlmFailure::QuotaExhausted, LlmFailure::fromHttp(429, '', $body));
+    }
+
     /** What one person wrote was turned away. Read as a refused key, it set the model aside for everybody. */
     #[Test]
     public function a_flagged_message_is_a_refusal_and_not_a_wrong_key(): void

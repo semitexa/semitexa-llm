@@ -77,14 +77,7 @@ enum LlmFailure: string
                 : self::Network;
         }
         if ($status === 429) {
-            return match (true) {
-                // Gemini, over a reached spending cap or a spent prepayment, and the codes of the OpenAI API for the same
-                // (in their own fields: an error may quote what somebody wrote). Only the account's owner ends that.
-                preg_match('/spending cap|credits are depleted|"(?:code|type)"\s*:\s*"(?:insufficient_quota|credit_balance_exhausted|\w+_(?:spend|usage)_limit_exceeded)"/i', $body) === 1 => self::NoCredit,
-                // Gemini names the quota it hit; a per-day one will not reset in a minute.
-                preg_match('/PerDay|per_day|daily/i', $body) === 1 => self::QuotaExhausted,
-                default => self::RateLimited,
-            };
+            return self::fromTooMany($body);
         }
         if ($status >= 500) {
             return self::ServerError;
@@ -107,6 +100,26 @@ enum LlmFailure: string
             HttpTransportKind::Timeout => self::Timeout,
             HttpTransportKind::TooLarge => self::Malformed,
             default => self::Network,
+        };
+    }
+
+    /**
+     * A 429: too many at once, or a day's quota or the money is spent. An error may quote what somebody wrote ("my daily
+     * report"), so words count in Gemini's own error alone (its status), and with the services that have the API of
+     * OpenAI the code and the type do.
+     */
+    private static function fromTooMany(string $body): self
+    {
+        $gemini = preg_match('/"status"\s*:\s*"RESOURCE_EXHAUSTED"/', $body) === 1;
+
+        return match (true) {
+            // A reached spending cap or a spent prepayment: only the account's owner ends that.
+            $gemini && preg_match('/spending cap|credits are depleted/i', $body) === 1,
+            preg_match('/"(?:code|type)"\s*:\s*"(?:insufficient_quota|credit_balance_exhausted|\w+_(?:spend|usage)_limit_exceeded)"/i', $body) === 1 => self::NoCredit,
+            // Gemini names the quota it hit; a per-day one will not reset in a minute.
+            $gemini && preg_match('/PerDay|per_day|daily/i', $body) === 1,
+            preg_match('/"(?:code|type)"\s*:\s*"[^"]*(?:per_day|daily)/i', $body) === 1 => self::QuotaExhausted,
+            default => self::RateLimited,
         };
     }
 
