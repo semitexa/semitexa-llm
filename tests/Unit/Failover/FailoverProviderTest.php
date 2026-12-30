@@ -89,6 +89,67 @@ final class FailoverProviderTest extends TestCase
         self::assertSame('claude is back', $response->content, 'set aside is a guess; silence is not an answer');
     }
 
+    /** The reserve's outage was the whole answer, though the first one's owner may have paid meanwhile. */
+    #[Test]
+    public function one_set_aside_is_asked_last_when_the_ready_ones_failed(): void
+    {
+        $claude = new ScriptedProvider(['paid meanwhile', 'and it is first again'], 'anthropic', 'opus');
+        $gemini = new ScriptedProvider([LlmResponse::failed('HTTP 503', LlmFailure::ServerError)], 'gemini', 'flash');
+        $local = new ScriptedProvider([LlmResponse::failed('HTTP 500', LlmFailure::ServerError)], 'local', 'gemma');
+        $this->health->bench(FailoverProvider::benchKey($claude), 300);
+        $chain = $this->chain($claude, $gemini, $local);
+
+        $response = $chain->complete(self::request());
+
+        self::assertSame(['paid meanwhile', 'anthropic:opus'], [$response->content, $response->servedBy]);
+        self::assertCount(1, $local->requests, 'after every ready one');
+        self::assertSame('and it is first again', $chain->complete(self::request())->content, 'one that answers is set aside no longer');
+        self::assertCount(1, $gemini->requests);
+    }
+
+    #[Test]
+    public function one_set_aside_is_not_asked_while_a_ready_one_answers(): void
+    {
+        $claude = new ScriptedProvider(['never'], 'anthropic', 'opus');
+        $this->health->bench(FailoverProvider::benchKey($claude), 300);
+
+        self::assertSame('from gemini', $this->chain($claude, new ScriptedProvider(['from gemini'], 'gemini', 'flash'))->complete(self::request())->content);
+        self::assertSame([], $claude->requests);
+        self::assertTrue($this->health->isBenched(FailoverProvider::benchKey($claude)));
+    }
+
+    /** Whoever asks has waited for the reserve already; the time that one took to say nothing would come on top. */
+    #[Test]
+    public function one_that_gave_no_answer_is_not_waited_for_again(): void
+    {
+        $claude = new ScriptedProvider([LlmResponse::failed('timed out', LlmFailure::Timeout), 'never'], 'anthropic', 'opus');
+        $gemini = new ScriptedProvider(['one', LlmResponse::failed('HTTP 503', LlmFailure::ServerError)], 'gemini', 'flash');
+        $chain = $this->chain($claude, $gemini);
+
+        self::assertSame('one', $chain->complete(self::request())->content);
+        $response = $chain->complete(self::request());
+
+        self::assertSame(LlmFailure::ServerError, $response->failure);
+        self::assertCount(1, $claude->requests);
+    }
+
+    /** Its "no credit" is known; a reserve's outage passes, and that is what a caller goes by. */
+    #[Test]
+    public function one_that_refuses_again_does_not_hide_why_the_ready_one_failed(): void
+    {
+        $noCredit = LlmResponse::failed('HTTP 402', LlmFailure::NoCredit);
+        $claude = new ScriptedProvider([$noCredit, $noCredit], 'anthropic', 'opus');
+        $gemini = new ScriptedProvider(['one', LlmResponse::failed('HTTP 503', LlmFailure::ServerError)], 'gemini', 'flash');
+        $chain = $this->chain($claude, $gemini);
+
+        $chain->complete(self::request());
+        $response = $chain->complete(self::request());
+
+        self::assertSame([LlmFailure::ServerError, 'gemini:flash'], [$response->failure, $response->servedBy]);
+        self::assertStringContainsString('gemini:flash: server_error; anthropic:opus: no_credit', (string) $response->error);
+        self::assertTrue($this->health->isBenched(FailoverProvider::benchKey($claude)));
+    }
+
     #[Test]
     public function a_request_with_tools_goes_only_to_models_that_take_tools(): void
     {
